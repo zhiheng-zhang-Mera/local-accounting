@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from app import API_VERSION
 from app.api.errors import install_error_handlers
 from app.api.health import router as health_router
+from app.api.routes import router as api_router
 from app.config import Settings
 
 
@@ -27,6 +28,7 @@ def create_app(frontend_dir: Path | None = None) -> FastAPI:
     )
     install_error_handlers(application)
     application.include_router(health_router, prefix="/api/v1")
+    application.include_router(api_router)
     dist = frontend_dir if frontend_dir is not None else Settings.from_env().frontend_dir
     index_file = dist / "index.html"
     if index_file.is_file():

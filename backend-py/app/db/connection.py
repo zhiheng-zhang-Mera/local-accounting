@@ -14,7 +14,12 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     # isolation_level=None gives explicit transaction control. This is important:
     # accounting writes use BEGIN IMMEDIATE and never rely on implicit commits.
-    conn = sqlite3.connect(str(path), timeout=5.0, isolation_level=None)
+    # FastAPI may run a sync endpoint and its dependency cleanup on different
+    # thread-pool workers. A connection still serves one request at a time, so
+    # allow it to be closed from the cleanup worker.
+    conn = sqlite3.connect(
+        str(path), timeout=5.0, isolation_level=None, check_same_thread=False
+    )
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")

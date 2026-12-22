@@ -1,64 +1,86 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { formatCents } from './lib/money'
+import { centsToYuanInput, formatCents, yuanInputToCents } from './lib/money'
 
-describe('formatCents', () => {
-  it('formats integer cents without floating-point yuan conversion', () => {
+const LEDGER = {
+  id: '11111111-1111-4111-8111-111111111111',
+  name: '演示账套',
+  company_name: '衡账测试小微企业',
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+}
+
+function emptyReport() {
+  return {
+    report: 'balance_sheet',
+    title: '资产负债表',
+    form_code: '会小企01表',
+    period: '2026-12',
+    currency: 'CNY',
+    unit: 'cent',
+    primary_heading: '期末余额',
+    secondary_heading: '年初余额',
+    rows: [],
+    checks: [],
+    generated_at: '2026-12-22T00:00:00Z',
+  }
+}
+
+describe('整数分金额工具', () => {
+  it('精确格式化整数分，不经过浮点运算', () => {
     expect(formatCents(338_998_050)).toBe('¥3,389,980.50')
     expect(formatCents(5)).toBe('¥0.05')
     expect(formatCents(-12_345)).toBe('-¥123.45')
     expect(formatCents(0)).toBe('¥0.00')
   })
 
-  it('rejects non-integer cents', () => {
-    expect(() => formatCents(1.5)).toThrow(RangeError)
+  it('在元字符串与整数分之间无损转换', () => {
+    expect(yuanInputToCents('3,389,980.50')).toBe(338_998_050)
+    expect(yuanInputToCents('0.05')).toBe(5)
+    expect(yuanInputToCents('-123.45')).toBe(-12_345)
+    expect(yuanInputToCents('')).toBe(0)
+    expect(centsToYuanInput(338_998_050)).toBe('3389980.50')
+    expect(() => yuanInputToCents('1.234')).toThrow('最多两位小数')
   })
 })
 
-describe('App scaffold', () => {
+describe('衡账工作台', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    window.localStorage.clear()
   })
 
-  it('renders the Chinese ledger shell and the balanced proof', () => {
-    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
-    render(<App />)
-
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('让每一笔账，都有据可查。')
-    expect(screen.getByRole('heading', { name: '试算平衡' })).toBeInTheDocument()
-    expect(screen.getByRole('table', { name: /试算平衡示例/ })).toBeInTheDocument()
-    expect(screen.getByText('借贷差额')).toBeInTheDocument()
-    expect(screen.getByText('第零阶段 · 契约冻结')).toBeInTheDocument()
-    expect(screen.getByText('第一阶段')).toBeInTheDocument()
-    expect(screen.getByText('第四阶段')).toBeInTheDocument()
-    expect(screen.queryByText(/Phase|Win11|\bexe\b/)).not.toBeInTheDocument()
-    expect(screen.queryByLabelText(/Phase/)).not.toBeInTheDocument()
-    expect(screen.getByText('已验收')).toBeInTheDocument()
-  })
-
-  it('shows a connected status when the health endpoint answers', async () => {
+  it('没有账套时显示中文新建账套引导', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => ({
-        ok: true,
-        json: async () => ({
-          status: 'ok',
-          service: 'local-accounting',
-          api_version: '1.1.0',
-          schema_version: '2',
-        }),
-      })),
+      vi.fn(async () => ({ ok: true, status: 200, json: async () => [] })),
     )
     render(<App />)
-
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('本机服务已连接'))
+    expect(await screen.findByRole('heading', { name: '新建第一个账套' })).toBeInTheDocument()
+    expect(screen.getByText('本地优先 · 数据只在此电脑')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '创建账套并进入' })).toBeInTheDocument()
   })
 
-  it('shows an offline status when the health endpoint is unavailable', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new Error('offline'))))
+  it('存在账套时显示精斗式中文会计工作台与导航', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        let data: unknown = {}
+        if (url.endsWith('/api/v1/ledgers')) data = [LEDGER]
+        else if (url.includes('/periods')) data = []
+        else if (url.includes('/reports/')) data = emptyReport()
+        else if (url.includes('/customer-companies')) data = { items: [] }
+        return { ok: true, status: 200, json: async () => data }
+      }),
+    )
     render(<App />)
-
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('本机服务尚未启动'))
+    expect(await screen.findByRole('heading', { level: 1, name: '工作台' })).toBeInTheDocument()
+    expect(screen.getByText('衡账云会计')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /凭证管理/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '新增凭证' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: '当前账套' })).toBeInTheDocument()
+    expect(screen.queryByText(/Phase|Win11/)).not.toBeInTheDocument()
   })
 })

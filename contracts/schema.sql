@@ -1,4 +1,4 @@
--- local-accounting authoritative SQLite schema (schema_version = 2)
+-- local-accounting authoritative SQLite schema (schema_version = 3)
 -- Shared unchanged by backend-py (SQLite) and backend-go (pure-Go SQLite).
 -- Money is always stored as INTEGER cents. Tables are STRICT to reject REAL amounts.
 -- Opening balance convention: opening_cents is signed in the account's normal
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
     value      TEXT NOT NULL
 ) STRICT;
 
-INSERT INTO schema_meta (key, value) VALUES ('schema_version', '2')
+INSERT INTO schema_meta (key, value) VALUES ('schema_version', '3')
 ON CONFLICT(key) DO UPDATE SET value = excluded.value;
 
 INSERT OR IGNORE INTO schema_meta (key, value) VALUES
@@ -81,6 +81,8 @@ CREATE TABLE IF NOT EXISTS vouchers (
     voucher_date    TEXT NOT NULL CHECK (voucher_date GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'),
     status          TEXT NOT NULL DEFAULT 'DRAFT'
                     CHECK (status IN ('DRAFT', 'AUDITED', 'POSTED')),
+    source          TEXT NOT NULL DEFAULT 'MANUAL'
+                    CHECK (source IN ('MANUAL', 'BANK_IMPORT', 'PROFIT_CARRY_FORWARD', 'REVERSAL')),
     prepared_by     TEXT NOT NULL DEFAULT '',
     audited_by      TEXT,
     audited_at      TEXT,
@@ -103,6 +105,7 @@ CREATE TABLE IF NOT EXISTS vouchers (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_vouchers_reversal_of
     ON vouchers(reversal_of_id) WHERE reversal_of_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_vouchers_period_status ON vouchers(period, status);
+CREATE INDEX IF NOT EXISTS idx_vouchers_period_source ON vouchers(period, source);
 CREATE INDEX IF NOT EXISTS idx_vouchers_date ON vouchers(voucher_date);
 
 CREATE TABLE IF NOT EXISTS voucher_lines (

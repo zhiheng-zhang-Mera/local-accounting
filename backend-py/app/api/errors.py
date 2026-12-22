@@ -6,6 +6,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.domain.accounting_engine.engine import AccountingError
+
 
 def error_payload(code: str, message: str, details: object | None = None) -> dict:
     error: dict[str, object] = {"code": code, "message": message}
@@ -40,4 +42,13 @@ def install_error_handlers(application: FastAPI) -> None:
                 {"errors": jsonable_encoder(exc.errors())},
             ),
             status_code=422,
+        )
+
+    @application.exception_handler(AccountingError)
+    async def accounting_error_handler(
+        request: Request, exc: AccountingError
+    ) -> JSONResponse:
+        return JSONResponse(
+            error_payload(exc.code, exc.message, jsonable_encoder(exc.details) if exc.details is not None else None),
+            status_code=exc.status_code,
         )

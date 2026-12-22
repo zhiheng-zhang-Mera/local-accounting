@@ -15,7 +15,7 @@ def test_health_contract_smoke() -> None:
         "status": "ok",
         "service": "local-accounting",
         "api_version": "1.1.0",
-        "schema_version": "2",
+        "schema_version": "3",
     }
 
 

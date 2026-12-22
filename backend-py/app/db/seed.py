@@ -108,7 +108,7 @@ REPORT_ROW_COUNTS: dict[str, int] = {
     "cash_flow_statement": 22,
 }
 REPORT_FUNCTIONS: dict[str, frozenset[str]] = {
-    "balance_sheet": frozenset({"acct", "debit_side", "credit_side", "line"}),
+    "balance_sheet": frozenset({"acct", "debit_side", "credit_side", "pnl_profit", "line"}),
     "income_statement": frozenset({"acct", "line"}),
     "cash_flow_statement": frozenset({"cf", "line", "cash_opening", "cash_closing"}),
 }
@@ -320,6 +320,9 @@ def _validate_formula(
         elif call.name in {"acct", "debit_side", "credit_side"}:
             if len(call.args) != 1 or getattr(call.args[0], "value", None) not in accounts:
                 errors.append(f"{location}: {call.name}() references an unknown account")
+        elif call.name == "pnl_profit":
+            if call.args:
+                errors.append(f"{location}: pnl_profit() takes no arguments")
         elif call.name == "cf":
             if len(call.args) != 1 or str(getattr(call.args[0], "value", "")) not in flow_codes:
                 errors.append(f"{location}: cf() references an unknown cash-flow code")

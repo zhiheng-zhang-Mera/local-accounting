@@ -94,7 +94,7 @@ def test_schema_reinitializes_and_enables_safety_pragmas(db_path) -> None:
             conn.execute(
                 "SELECT value FROM schema_meta WHERE key = 'schema_version'"
             ).fetchone()[0]
-            == "2"
+            == "3"
         )
         assert conn.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name NOT LIKE 'sqlite_%'"
