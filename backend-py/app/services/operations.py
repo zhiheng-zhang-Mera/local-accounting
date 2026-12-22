@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import sqlite3
 import tempfile
+import uuid
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -127,6 +128,82 @@ def export_backup_zip(conn, manager: LedgerManager, ledger_id: str) -> bytes:
                     if file.is_file():
                         archive.write(file, file.relative_to(manager.data_dir).as_posix())
     return buffer.getvalue()
+
+
+def restore_backup_zip(manager: LedgerManager, data: bytes, *, name: str | None = None) -> dict[str, Any]:
+    """Validate a backup archive and restore it as a brand-new ledger (never overwrite)."""
+    with manager._lock:
+        try:
+            archive = zipfile.ZipFile(io.BytesIO(data))
+        except zipfile.BadZipFile as exc:
+            raise AccountingError("BACKUP_INVALID", "上传的文件不是有效的 ZIP 备份包") from exc
+        with archive:
+            names = archive.namelist()
+            for item in names:
+                normalized = item.replace("\\", "/")
+                if normalized.startswith("/") or ".." in normalized.split("/"):
+                    raise AccountingError("BACKUP_INVALID", "备份包包含不安全的路径")
+            db_entries = [item for item in names if item.lower().endswith(".db") and not item.endswith("/")]
+            if len(db_entries) != 1:
+                raise AccountingError("BACKUP_INVALID", "备份包必须且只能包含一个账套 .db 文件")
+            db_entry = db_entries[0]
+            old_ledger_id = Path(db_entry).stem
+            new_ledger_id = str(uuid.uuid4())
+            new_db_path = manager.ledgers_dir / f"{new_ledger_id}.db"
+            db_bytes = archive.read(db_entry)
+            with tempfile.TemporaryDirectory(prefix="hengzhang-restore-") as temp_dir:
+                probe = Path(temp_dir) / "restore.db"
+                probe.write_bytes(db_bytes)
+                conn = sqlite3.connect(str(probe))
+                try:
+                    integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+                    if integrity != "ok":
+                        raise AccountingError("BACKUP_INVALID", f"备份数据库完整性检查失败：{integrity}")
+                    foreign_keys = conn.execute("PRAGMA foreign_key_check").fetchall()
+                    if foreign_keys:
+                        raise AccountingError("BACKUP_INVALID", "备份数据库存在外键异常，拒绝恢复")
+                    version_row = conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
+                    if version_row is None or str(version_row[0]) != "3":
+                        raise AccountingError("BACKUP_VERSION_UNSUPPORTED", f"备份 schema_version 不受支持（需要 3，实际为 {version_row[0] if version_row else '未知'}）")
+                    conn.execute(
+                        "UPDATE vouchers SET attachment_path = replace(attachment_path, ?, ?) WHERE attachment_path LIKE ?",
+                        (f"attachments/{old_ledger_id}/", f"attachments/{new_ledger_id}/", f"attachments/{old_ledger_id}/%"),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+                restored_bytes = probe.read_bytes()
+            try:
+                new_db_path.write_bytes(restored_bytes)
+                attachment_prefix = f"attachments/{old_ledger_id}/"
+                for item in names:
+                    normalized = item.replace("\\", "/")
+                    if not normalized.startswith(attachment_prefix) or normalized.endswith("/"):
+                        continue
+                    relative = normalized[len(attachment_prefix):]
+                    target = manager.attachments_dir / new_ledger_id / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(archive.read(item))
+                now = utc_now()
+                ledger_name = (name or "").strip() or f"恢复账套-{new_ledger_id[:8]}"
+                ledger = {
+                    "id": new_ledger_id,
+                    "name": ledger_name,
+                    "company_name": ledger_name,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                rows = manager._read_registry()
+                rows.append(ledger)
+                manager._write_registry(rows)
+                return ledger
+            except Exception:
+                for suffix in ("", "-wal", "-shm"):
+                    try:
+                        Path(str(new_db_path) + suffix).unlink()
+                    except OSError:
+                        pass
+                raise
 
 
 ALLOWED_ATTACHMENT_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".pdf"}

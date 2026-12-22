@@ -1559,6 +1559,74 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/GenerateVouchersRequest'
+  /api/v1/ledgers/{ledger_id}/exports/csv:
+    get:
+      tags:
+      - Operations
+      summary: 批量导出账套 CSV（ZIP）
+      operationId: exportCsvBundle
+      responses:
+        '200':
+          description: ZIP 包含 13 个 UTF-8 BOM CSV 数据集与导出说明
+          headers:
+            Content-Disposition:
+              description: attachment; filename*=UTF-8''...
+              schema:
+                type: string
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 批量导出指定期间 CSV：科目表、辅助核算档案、年度期初余额、凭证列表、凭证分录、科目余额表、序时账、客户公司、客户交易、客户资金流水及三大报表；金额同时提供整数分列与元文本列。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodQuery'
+  /api/v1/ledgers/{ledger_id}/exports/csv/{dataset}:
+    get:
+      tags:
+      - Operations
+      summary: 导出单个 CSV 数据集
+      operationId: exportCsvDataset
+      responses:
+        '200':
+          description: UTF-8 BOM CSV 文件
+          headers:
+            Content-Disposition:
+              description: attachment; filename*=UTF-8''...
+              schema:
+                type: string
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - name: dataset
+        in: path
+        required: true
+        schema:
+          type: string
+          enum:
+          - accounts
+          - aux_items
+          - opening_balances
+          - vouchers
+          - voucher_lines
+          - account_balances
+          - journal
+          - customers
+          - customer_trades
+          - customer_cashflows
+          - balance_sheet
+          - income_statement
+          - cash_flow_statement
+      - $ref: '#/components/parameters/PeriodQuery'
   /api/v1/ledgers/{ledger_id}/backup:
     get:
       tags: &id009

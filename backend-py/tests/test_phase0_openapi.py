@@ -44,6 +44,8 @@ REQUIRED_OPERATION_IDS = {
     "importVouchers",
     "listAuditLogs",
     "verifyLedger",
+    "exportCsvBundle",
+    "exportCsvDataset",
     "getOpeningBalances",
     "getMonthlyOpeningRecord",
     "rebuildMonthlyOpeningRecord",
@@ -75,8 +77,8 @@ def test_openapi_is_valid_and_operation_ids_are_unique(repo: Path) -> None:
         for method, operation in path_item.items()
         if method in {"get", "post", "put", "patch", "delete"}
     ]
-    assert len(operation_ids) == len(set(operation_ids)) == 74
-    assert len(document["paths"]) == 54
+    assert len(operation_ids) == len(set(operation_ids)) == 76
+    assert len(document["paths"]) == 56
     assert all(path.startswith("/api/v1/") for path in document["paths"])
     assert REQUIRED_OPERATION_IDS <= set(operation_ids)
 

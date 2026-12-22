@@ -269,6 +269,7 @@ export default function Customers({ ledgerId, period }: Props) {
                     <p>编码 {selected?.code} {selected?.contact_name ? `· 联系人 ${selected.contact_name}` : ''} {selected?.phone ? `· ${selected.phone}` : ''}</p>
                   </div>
                   <div className="header-actions">
+                    <a className="btn" href={`/api/v1/ledgers/${ledgerId}/exports/csv/customers?period=${period}`}>导出客户 CSV</a>
                     <button className="btn" onClick={() => setShowTradeForm(true)}>＋ 买入/卖出</button>
                     <button className="btn" onClick={() => setShowFlowForm(true)}>＋ 资金流水</button>
                   </div>

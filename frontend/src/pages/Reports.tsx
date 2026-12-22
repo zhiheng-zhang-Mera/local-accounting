@@ -49,7 +49,10 @@ export default function Reports({ ledgerId, period }: Props) {
             <h3>财务报表</h3>
             <p>按《小企业会计准则》从年度期初余额与已过账凭证全量重算，不读取缓存余额。</p>
           </div>
-          <a className="btn" href={exportHref}>导出 Excel</a>
+          <div className="header-actions">
+            <a className="btn" href={`/api/v1/ledgers/${ledgerId}/exports/csv/${reportId}?period=${period}`}>导出 CSV</a>
+            <a className="btn" href={exportHref}>导出 Excel</a>
+          </div>
         </div>
         <div className="tabs">
           {REPORTS.map((item) => (

@@ -74,16 +74,20 @@ export default function Books({ ledgerId, period }: Props) {
             <h3>账簿查询</h3>
             <p>账簿只读取已过账凭证，并支持点击穿透查看原始凭证。</p>
           </div>
-          {tab === 'detail' && (
-            <label className="inline-field">
-              <span>科目</span>
-              <select value={accountCode} onChange={(event) => setAccountCode(event.target.value)}>
-                {accounts.map((account) => (
-                  <option key={account.code} value={account.code}>{account.code} {account.name}</option>
-                ))}
-              </select>
-            </label>
-          )}
+          <div className="header-actions">
+            {tab === 'detail' ? (
+              <label className="inline-field">
+                <span>科目</span>
+                <select value={accountCode} onChange={(event) => setAccountCode(event.target.value)}>
+                  {accounts.map((account) => (
+                    <option key={account.code} value={account.code}>{account.code} {account.name}</option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <a className="btn" href={`/api/v1/ledgers/${ledgerId}/exports/csv/${tab === 'balance' ? 'account_balances' : 'journal'}?period=${period}`}>导出当前账簿 CSV</a>
+            )}
+          </div>
         </div>
         <div className="tabs">
           {TABS.map((item) => (

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import { api, errorMessage, type AnyRecord } from '../api'
 import { centsToYuanInput, formatCents, yuanInputToCents } from '../lib/money'
 
@@ -124,6 +124,24 @@ export default function Settings({ ledgerId, period, onLedgerChanged }: Props) {
     }
   }
 
+  const importAccountsFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setError('')
+    setMessage('')
+    const formData = new FormData()
+    formData.append('file', file)
+    try {
+      const result = await api<AnyRecord>(`/ledgers/${ledgerId}/accounts/import`, { method: 'POST', body: formData })
+      await loadAll()
+      setMessage(`科目 Excel 导入完成：新增 ${result.created} 个，更新 ${result.updated} 个，跳过 ${result.skipped} 个。`)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      event.target.value = ''
+    }
+  }
+
   const filteredAccounts = accounts.filter((account) => {
     const keyword = search.trim()
     return !keyword || account.code.includes(keyword) || account.name.includes(keyword)
@@ -186,6 +204,8 @@ export default function Settings({ ledgerId, period, onLedgerChanged }: Props) {
             <div className="toolbar-row">
               <label className="inline-field grow"><span>搜索科目</span><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="科目编码或名称" /></label>
               <span className="muted-text">共 {filteredAccounts.length} 个科目（含明细）</span>
+              <a className="btn" href={`/api/v1/ledgers/${ledgerId}/accounts/export`}>导出科目 Excel</a>
+              <label className="btn">导入科目 Excel<input type="file" accept=".xlsx" className="file-input-hidden" onChange={importAccountsFile} /></label>
             </div>
             <div className="table-wrap tall">
               <table className="data-table">

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import { api, errorMessage, type AnyRecord } from '../api'
 import { centsToYuanInput, formatCents, yuanInputToCents } from '../lib/money'
 
@@ -43,6 +43,9 @@ export default function Vouchers({ ledgerId, period }: Props) {
   const [accounts, setAccounts] = useState<AnyRecord[]>([])
   const [auxItems, setAuxItems] = useState<AnyRecord[]>([])
   const [cashFlows, setCashFlows] = useState<AnyRecord[]>([])
+  const [templates, setTemplates] = useState<AnyRecord[]>([])
+  const [showTemplates, setShowTemplates] = useState(false)
+  const [attachments, setAttachments] = useState<AnyRecord[]>([])
   const [statusFilter, setStatusFilter] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -60,13 +63,15 @@ export default function Vouchers({ ledgerId, period }: Props) {
       api<AnyRecord[]>(`/ledgers/${ledgerId}/accounts?active_only=true`),
       api<AnyRecord[]>(`/ledgers/${ledgerId}/aux-items?active_only=true`),
       api<AnyRecord[]>(`/ledgers/${ledgerId}/cash-flow-items`),
+      api<AnyRecord[]>(`/ledgers/${ledgerId}/voucher-templates`),
     ])
-      .then(([voucherPage, accountList, auxList, flowList]) => {
+      .then(([voucherPage, accountList, auxList, flowList, templateList]) => {
         if (!active) return
         setVouchers(voucherPage.items ?? [])
         setAccounts(accountList.filter((item) => item.is_leaf))
         setAuxItems(auxList)
         setCashFlows(flowList)
+        setTemplates(templateList)
       })
       .catch((err) => {
         if (active) setError(errorMessage(err))
@@ -95,6 +100,7 @@ export default function Vouchers({ ledgerId, period }: Props) {
   const openNew = () => {
     setMessage('')
     setError('')
+    setAttachments([])
     setForm({
       voucher_date: `${period}-01`,
       voucher_word: '记',
@@ -108,10 +114,34 @@ export default function Vouchers({ ledgerId, period }: Props) {
     })
   }
 
+  const openFromTemplate = (template: AnyRecord) => {
+    setMessage('')
+    setError('')
+    setAttachments([])
+    setShowTemplates(false)
+    setForm({
+      voucher_date: `${period}-01`,
+      voucher_word: '记',
+      voucher_no: '',
+      prepared_by: '财务',
+      editable: true,
+      lines: template.lines.map((line: AnyRecord) => ({
+        summary: line.summary,
+        account_code: line.account_code,
+        aux_item_id: line.aux_item_id ? String(line.aux_item_id) : '',
+        debit: line.debit_cents ? centsToYuanInput(line.debit_cents) : '',
+        credit: line.credit_cents ? centsToYuanInput(line.credit_cents) : '',
+        cash_flow_code: line.cash_flow_code ?? '',
+      })),
+    })
+  }
+
   const openEdit = async (voucher: AnyRecord) => {
     setError('')
     try {
       const detail = await api<AnyRecord>(`/ledgers/${ledgerId}/vouchers/${voucher.id}`)
+      const attachmentData = await api<AnyRecord>(`/ledgers/${ledgerId}/vouchers/${voucher.id}/attachments`)
+      setAttachments(attachmentData.items ?? [])
       setForm({
         id: detail.id,
         editable: voucher.status === 'DRAFT',
@@ -189,6 +219,71 @@ export default function Vouchers({ ledgerId, period }: Props) {
     }
   }
 
+  const saveAsTemplate = async () => {
+    if (!form || !form.editable) return
+    const name = window.prompt('请输入常用凭证模板名称', '')
+    if (!name) return
+    setError('')
+    try {
+      const lines = form.lines.map((line) => ({
+        summary: line.summary,
+        account_code: line.account_code,
+        aux_item_id: line.aux_item_id ? Number(line.aux_item_id) : null,
+        debit_cents: yuanInputToCents(line.debit),
+        credit_cents: yuanInputToCents(line.credit),
+        cash_flow_code: line.cash_flow_code || null,
+      }))
+      const created = await api<AnyRecord>(`/ledgers/${ledgerId}/voucher-templates`, {
+        method: 'POST',
+        body: JSON.stringify({ name, description: '由凭证界面保存', is_active: true, lines }),
+      })
+      setTemplates((current) => [...current, created])
+      window.alert(`常用凭证模板“${name}”已保存。`)
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
+
+  const removeTemplate = async (template: AnyRecord) => {
+    if (!window.confirm(`确定删除常用凭证模板“${template.name}”吗？`)) return
+    try {
+      await api(`/ledgers/${ledgerId}/voucher-templates/${template.id}`, { method: 'DELETE' })
+      setTemplates((current) => current.filter((item) => item.id !== template.id))
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
+
+  const uploadAttachment = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file || !form?.id) return
+    setError('')
+    const formData = new FormData()
+    formData.append('file', file)
+    try {
+      const result = await api<AnyRecord>(`/ledgers/${ledgerId}/vouchers/${form.id}/attachments`, { method: 'POST', body: formData })
+      setAttachments(result.items ?? [])
+      refresh()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      event.target.value = ''
+    }
+  }
+
+  const removeAttachment = async (filename: string) => {
+    if (!form?.id || !window.confirm(`确定删除附件“${filename}”吗？`)) return
+    setError('')
+    try {
+      await api(`/ledgers/${ledgerId}/vouchers/${form.id}/attachments/${encodeURIComponent(filename)}`, { method: 'DELETE' })
+      const attachmentData = await api<AnyRecord>(`/ledgers/${ledgerId}/vouchers/${form.id}/attachments`)
+      setAttachments(attachmentData.items ?? [])
+      refresh()
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }
+
   const doAction = async (voucher: AnyRecord, action: 'audit' | 'unaudit' | 'post' | 'delete' | 'reverse') => {
     setError('')
     setMessage('')
@@ -222,6 +317,24 @@ export default function Vouchers({ ledgerId, period }: Props) {
     }
   }
 
+  const importVouchersFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+    setError('')
+    setMessage('')
+    const formData = new FormData()
+    formData.append('file', file)
+    try {
+      const result = await api<AnyRecord>(`/ledgers/${ledgerId}/vouchers/import`, { method: 'POST', body: formData })
+      setMessage(`凭证 Excel 导入完成：新增 ${result.created} 张草稿凭证。请逐张审核、过账。`)
+      refresh()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      event.target.value = ''
+    }
+  }
+
   return (
     <div className="page-stack">
       <div className="panel">
@@ -240,6 +353,9 @@ export default function Vouchers({ ledgerId, period }: Props) {
                 <option value="POSTED">已记账</option>
               </select>
             </label>
+            <a className="btn" href={`/api/v1/ledgers/${ledgerId}/vouchers/export?period=${period}${statusFilter ? `&status=${statusFilter}` : ''}`}>导出凭证 Excel</a>
+            <label className="btn">导入凭证 Excel<input type="file" accept=".xlsx" className="file-input-hidden" onChange={importVouchersFile} /></label>
+            <button className="btn" onClick={() => setShowTemplates(true)}>常用模板（{templates.length}）</button>
             <button className="btn btn-primary" onClick={openNew}>＋ 新增凭证</button>
           </div>
         </div>
@@ -345,6 +461,28 @@ export default function Vouchers({ ledgerId, period }: Props) {
                 </tbody>
               </table>
             </div>
+            {form.id && (
+              <div className="attachment-box">
+                <div className="attachment-title">
+                  <b>原始凭证附件（{attachments.length}）</b>
+                  {form.editable && (
+                    <label className="btn small">上传图片 / PDF<input type="file" accept=".png,.jpg,.jpeg,.webp,.pdf" className="file-input-hidden" onChange={uploadAttachment} /></label>
+                  )}
+                </div>
+                {attachments.length === 0 ? (
+                  <span className="muted-text">暂无附件；草稿凭证可上传 PNG、JPEG、WebP 图片或 PDF，已审核/已记账凭证附件只读。</span>
+                ) : (
+                  <div className="attachment-list">
+                    {attachments.map((item) => (
+                      <span key={item.name}>
+                        <a href={`/api/v1/ledgers/${ledgerId}/vouchers/${form.id}/attachments/${encodeURIComponent(item.name)}`} target="_blank" rel="noreferrer">{item.name}</a>
+                        {form.editable && <button className="text-btn danger-text" onClick={() => removeAttachment(item.name)}>删除</button>}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="voucher-footer">
               <button className="btn" onClick={() => setForm({ ...form, lines: [...form.lines, emptyLine()] })}>＋ 添加分录</button>
               <div className="voucher-totals">
@@ -355,11 +493,35 @@ export default function Vouchers({ ledgerId, period }: Props) {
             </div>
             <div className="modal-actions">
               <button className="btn" onClick={() => setForm(null)}>取消</button>
+              {form.editable && <button className="btn" onClick={saveAsTemplate}>存为常用模板</button>}
               {form.editable ? (
                 <button className="btn btn-primary" disabled={saving} onClick={saveVoucher}>{saving ? '正在保存……' : '保存为草稿'}</button>
               ) : (
                 <button className="btn btn-primary" onClick={() => setForm(null)}>关闭</button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showTemplates && (
+        <div className="modal-backdrop">
+          <div className="modal small-modal">
+            <div className="modal-header">
+              <div><h2>常用凭证模板</h2><p>用于折旧、工资、固定分录等重复业务；使用模板会打开一张新的凭证草稿。</p></div>
+              <button className="icon-btn" onClick={() => setShowTemplates(false)}>×</button>
+            </div>
+            <div className="template-list">
+              {templates.map((template) => (
+                <div key={template.id} className="template-item">
+                  <div><b>{template.name}</b><span>{template.description || '无说明'} · {template.lines.length} 条分录</span></div>
+                  <div>
+                    <button className="btn small btn-primary" onClick={() => openFromTemplate(template)}>使用模板</button>
+                    <button className="text-btn danger-text" onClick={() => removeTemplate(template)}>删除</button>
+                  </div>
+                </div>
+              ))}
+              {templates.length === 0 && <div className="empty-state">暂无常用模板。可在凭证编辑页点击“存为常用模板”保存当前分录。</div>}
             </div>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, errorMessage, type AnyRecord } from './api'
 import Closing from './pages/Closing'
+import Bank from './pages/Bank'
 import Customers from './pages/Customers'
 import Dashboard from './pages/Dashboard'
 import Operations from './pages/Operations'
@@ -9,7 +10,7 @@ import Settings from './pages/Settings'
 import Vouchers from './pages/Vouchers'
 import Books from './pages/Books'
 
-type PageKey = 'dashboard' | 'vouchers' | 'books' | 'reports' | 'closing' | 'customers' | 'settings' | 'operations'
+type PageKey = 'dashboard' | 'vouchers' | 'books' | 'reports' | 'closing' | 'customers' | 'bank' | 'settings' | 'operations'
 type LedgerForm = { name: string; company_name: string }
 
 const NAV: { key: PageKey; label: string; icon: string; hint: string }[] = [
@@ -19,6 +20,7 @@ const NAV: { key: PageKey; label: string; icon: string; hint: string }[] = [
   { key: 'reports', label: '财务报表', icon: '表', hint: '三大报表' },
   { key: 'closing', label: '期末处理', icon: '结', hint: '结转与结账' },
   { key: 'customers', label: '客户经营台账', icon: '客', hint: '买卖与往来' },
+  { key: 'bank', label: '出纳流水', icon: '银', hint: '银行导入与草稿' },
   { key: 'settings', label: '基础资料', icon: '设', hint: '期初与科目' },
   { key: 'operations', label: '数据安全', icon: '安', hint: '备份与自检' },
 ]
@@ -221,8 +223,20 @@ export default function App() {
           {page === 'reports' && <Reports ledgerId={ledgerId} period={period} />}
           {page === 'closing' && <Closing ledgerId={ledgerId} period={period} onNavigate={(next) => setPage(next as PageKey)} />}
           {page === 'customers' && <Customers ledgerId={ledgerId} period={period} />}
+          {page === 'bank' && <Bank ledgerId={ledgerId} period={period} onNavigate={(next) => setPage(next as PageKey)} />}
           {page === 'settings' && <Settings ledgerId={ledgerId} period={period} onLedgerChanged={() => { loadLedgers(ledgerId).catch((err) => setError(errorMessage(err))) }} />}
-          {page === 'operations' && <Operations ledgerId={ledgerId} />}
+          {page === 'operations' && (
+            <Operations
+              ledgerId={ledgerId}
+              period={period}
+              onLedgerRestored={(restoredId) => {
+                loadLedgers(restoredId).then(() => {
+                  setLedgerId(restoredId)
+                  setPage('dashboard')
+                }).catch((err) => setError(errorMessage(err)))
+              }}
+            />
+          )}
         </main>
       </div>
 

@@ -541,13 +541,14 @@ def _voucher_no_available(conn: sqlite3.Connection, period: str, word: str, numb
     return one(conn, sql, tuple(params)) is None
 
 
-def create_voucher(
+def _insert_voucher_tx(
     conn: sqlite3.Connection,
     payload: dict[str, Any],
     *,
     source: str = "MANUAL",
     actor: str | None = None,
-) -> dict[str, Any]:
+) -> int:
+    """Validate and insert a DRAFT voucher inside the caller's open transaction."""
     voucher_date, lines = _validate_voucher_payload(conn, payload)
     period = voucher_date[:7]
     word = payload.get("voucher_word", "记")
@@ -562,30 +563,41 @@ def create_voucher(
             raise AccountingError("VOUCHER_NO_EXISTS", f"{period} {word}字第 {number} 号已被占用", status_code=409)
     prepared_by = payload.get("prepared_by") or actor or ""
     now = utc_now()
-    with transaction(conn):
-        _ensure_period(conn, period)
-        cursor = conn.execute(
-            "INSERT INTO vouchers(period, voucher_word, voucher_no, voucher_date, status, source, prepared_by, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?)",
-            (period, word, number, voucher_date, source, prepared_by, now, now),
+    _ensure_period(conn, period)
+    cursor = conn.execute(
+        "INSERT INTO vouchers(period, voucher_word, voucher_no, voucher_date, status, source, prepared_by, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?)",
+        (period, word, number, voucher_date, source, prepared_by, now, now),
+    )
+    voucher_id = int(cursor.lastrowid)
+    for line_no, line in enumerate(lines, start=1):
+        conn.execute(
+            "INSERT INTO voucher_lines(voucher_id, line_no, summary, account_code, aux_item_id, debit_cents, credit_cents, cash_flow_code) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                voucher_id,
+                line_no,
+                line["summary"],
+                line["account_code"],
+                line["aux_item_id"],
+                line["debit_cents"],
+                line["credit_cents"],
+                line["cash_flow_code"],
+            ),
         )
-        voucher_id = int(cursor.lastrowid)
-        for line_no, line in enumerate(lines, start=1):
-            conn.execute(
-                "INSERT INTO voucher_lines(voucher_id, line_no, summary, account_code, aux_item_id, debit_cents, credit_cents, cash_flow_code) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    voucher_id,
-                    line_no,
-                    line["summary"],
-                    line["account_code"],
-                    line["aux_item_id"],
-                    line["debit_cents"],
-                    line["credit_cents"],
-                    line["cash_flow_code"],
-                ),
-            )
-        insert_audit(conn, "VOUCHER_CREATE", "voucher", voucher_id, period, prepared_by, {"source": source, "number": number})
+    insert_audit(conn, "VOUCHER_CREATE", "voucher", voucher_id, period, prepared_by, {"source": source, "number": number})
+    return voucher_id
+
+
+def create_voucher(
+    conn: sqlite3.Connection,
+    payload: dict[str, Any],
+    *,
+    source: str = "MANUAL",
+    actor: str | None = None,
+) -> dict[str, Any]:
+    with transaction(conn):
+        voucher_id = _insert_voucher_tx(conn, payload, source=source, actor=actor)
     return get_voucher(conn, voucher_id)
 
 

@@ -3,15 +3,18 @@ from __future__ import annotations
 from typing import Annotated, Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Body, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from app.api import schemas
 from app.api.deps import LEDGER_MANAGER, get_ledger_conn, get_manager
 from app.services import accounting as svc
+from app.services import banking as bank_svc
 from app.services import books as book_svc
 from app.services import closing as closing_svc
 from app.services import customers as customer_svc
+from app.services import excel_io as excel_svc
+from app.services import exports as export_svc
 from app.services import operations as ops_svc
 from app.services.ledger_manager import LedgerManager
 
@@ -37,6 +40,16 @@ def create_ledger(payload: schemas.LedgerCreate, manager: Manager):
     return manager.create_ledger(payload.name, payload.company_name)
 
 
+@router.post("/ledgers/restore", status_code=201)
+async def restore_ledger(manager: Manager, file: UploadFile = File(...), name: str | None = Form(default=None)):
+    data = await file.read()
+    if len(data) > 200 * 1024 * 1024:
+        from app.domain.accounting_engine.engine import AccountingError
+
+        raise AccountingError("BACKUP_INVALID", "备份文件不能超过 200 MB")
+    return ops_svc.restore_backup_zip(manager, data, name=name)
+
+
 @router.get("/ledgers/{ledger_id}")
 def get_ledger(ledger_id: str, manager: Manager):
     return manager.get_ledger(ledger_id)
@@ -56,6 +69,17 @@ def list_accounts(conn: Conn, category: str | None = None, active_only: bool = T
 @router.post("/ledgers/{ledger_id}/accounts", status_code=201)
 def create_account(payload: schemas.AccountCreate, conn: Conn):
     return svc.create_account(conn, payload.model_dump())
+
+
+@router.get("/ledgers/{ledger_id}/accounts/export")
+def export_accounts(conn: Conn):
+    data = excel_svc.export_accounts_xlsx(conn)
+    return Response(content=data, media_type=XLSX, headers={"Content-Disposition": _content_disposition("会计科目.xlsx")})
+
+
+@router.post("/ledgers/{ledger_id}/accounts/import")
+async def import_accounts(conn: Conn, file: UploadFile = File(...)):
+    return excel_svc.import_accounts_xlsx(conn, await file.read())
 
 
 @router.get("/ledgers/{ledger_id}/accounts/{account_code}")
@@ -158,6 +182,17 @@ def list_vouchers(
 @router.post("/ledgers/{ledger_id}/vouchers", status_code=201)
 def create_voucher(payload: schemas.VoucherCreate, conn: Conn):
     return svc.create_voucher(conn, payload.model_dump())
+
+
+@router.get("/ledgers/{ledger_id}/vouchers/export")
+def export_vouchers(conn: Conn, period: str, status: str | None = None):
+    data = excel_svc.export_vouchers_xlsx(conn, period, status)
+    return Response(content=data, media_type=XLSX, headers={"Content-Disposition": _content_disposition(f"凭证分录-{period}.xlsx")})
+
+
+@router.post("/ledgers/{ledger_id}/vouchers/import", status_code=201)
+async def import_vouchers(conn: Conn, file: UploadFile = File(...)):
+    return excel_svc.import_vouchers_xlsx(conn, await file.read())
 
 
 @router.get("/ledgers/{ledger_id}/vouchers/{voucher_id}")
@@ -438,7 +473,66 @@ def delete_customer_cash_flow(customer_id: int, cash_flow_id: int, conn: Conn):
     return Response(status_code=204)
 
 
+# ----------------------------- banking -------------------------------
+@router.post("/ledgers/{ledger_id}/bank-statements/import", status_code=201)
+async def import_bank_statements(
+    conn: Conn,
+    account_code: str = Form(...),
+    file: UploadFile = File(...),
+):
+    data = await file.read()
+    if len(data) > 20 * 1024 * 1024:
+        from app.domain.accounting_engine.engine import AccountingError
+
+        raise AccountingError("BANK_IMPORT_INVALID", "银行流水文件不能超过 20 MB")
+    return bank_svc.import_bank_statements(conn, file.filename or "bank-statements.csv", data, account_code)
+
+
+@router.get("/ledgers/{ledger_id}/bank-statements")
+def list_bank_statements(
+    conn: Conn,
+    account_code: str | None = None,
+    import_batch_id: int | None = None,
+    linked: str = "all",
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=500),
+):
+    return bank_svc.list_bank_statements(
+        conn,
+        account_code=account_code,
+        import_batch_id=import_batch_id,
+        linked=linked,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post("/ledgers/{ledger_id}/bank-statements/generate-vouchers", status_code=201)
+def generate_bank_vouchers(payload: schemas.GenerateBankVouchersRequest, conn: Conn):
+    return bank_svc.generate_vouchers(conn, payload.model_dump())
+
+
 # ----------------------------- operations ----------------------------
+@router.get("/ledgers/{ledger_id}/exports/csv")
+def export_csv_bundle(ledger_id: str, period: str, conn: Conn):
+    data = export_svc.csv_bundle_zip(conn, ledger_id, period)
+    return Response(
+        content=data,
+        media_type="application/zip",
+        headers={"Content-Disposition": _content_disposition(f"衡账CSV批量导出-{period}.zip")},
+    )
+
+
+@router.get("/ledgers/{ledger_id}/exports/csv/{dataset}")
+def export_csv_dataset(dataset: str, period: str, conn: Conn):
+    filename, data = export_svc.csv_dataset(conn, period, dataset)
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": _content_disposition(filename)},
+    )
+
+
 @router.get("/ledgers/{ledger_id}/audit-logs")
 def audit_logs(
     conn: Conn,

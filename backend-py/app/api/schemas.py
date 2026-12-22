@@ -177,3 +177,16 @@ class CustomerCashFlowUpdate(APIModel):
     amount_cents: int | None = Field(default=None, ge=1)
     flow_type: Literal["PAYMENT", "REFUND", "ADJUSTMENT", "OTHER"] | None = None
     note: str | None = Field(default=None, max_length=500)
+
+
+class BankVoucherMapping(APIModel):
+    statement_id: int = Field(ge=1)
+    counter_account_code: str = Field(pattern=r"^[0-9]{4,12}$")
+    counter_aux_item_id: int | None = Field(default=None, ge=1)
+    cash_flow_code: str | None = Field(default=None, pattern=r"^[0-9]{2}$")
+    summary: str | None = Field(default=None, max_length=300)
+
+
+class GenerateBankVouchersRequest(APIModel):
+    actor: str = Field(min_length=1, max_length=80)
+    items: list[BankVoucherMapping] = Field(min_length=1)
