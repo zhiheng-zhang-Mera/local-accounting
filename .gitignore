@@ -1,0 +1,42 @@
+# Runtime data: ledger databases and local attachments are never versioned.
+/data/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+.venv/
+venv/
+env/
+.python-version
+
+# Frontend dependencies and generated artifacts
+/frontend/node_modules/
+/frontend/dist/
+/frontend/dist-ssr/
+/frontend/*.tsbuildinfo
+/frontend/vite.config.js
+/frontend/vite.config.d.ts
+
+# Local environment, editors and operating-system files
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+tmp/
+.tmp/
+
+# Build outputs
+/backend-go/local-accounting.exe
+/backend-go/*.exe
+*.test

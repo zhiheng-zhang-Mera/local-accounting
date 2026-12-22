@@ -1,0 +1,138 @@
+========================================================================
+本地版小微企业复式记账软件（对标精斗云·云会计）Agent 施工工作书 v1.0
+========================================================================
+
+一、项目定位与冻结参数
+------------------------------------------------------------------------
+1. 目标形态：Local-First（本地优先）、离线可用、数据完全落盘本地的复式记账软件。
+2. 使用主体与准则：小微企业；内置《小企业会计准则》（财会〔2011〕17号）标准科目树、现金流量项目与三大财务报表模板。
+3. 运行环境：Windows 11 低功能主机；仅限本机访问（HTTP 服务强制绑定 127.0.0.1，严禁暴露局域网端口）。
+4. 技术演进路线（先 B 后 D）：
+   - Phase 0 - Phase 3（方案 B）：Python (FastAPI + SQLite + openpyxl) + React/TypeScript (Vite 静态构建)，优先保证账务逻辑零 Bug 与测试全覆盖。
+   - Phase 4（方案 D）：前端零改动，按同一份 OpenAPI 契约将后端平移为 Go 单二进制（纯 Go SQLite + excelize + embed.FS 内嵌前端 dist/），编译为 Win11 免安装单 .exe，双击自动拉起本机默认浏览器。
+5. 数据存储形态：一账套一 SQLite 文件（开启 WAL 模式）；附件（图片/PDF）存本地相对路径，严禁以 BLOB 存入数据库。
+
+
+二、功能范围（严格执行，严禁擅自扩充）
+------------------------------------------------------------------------
+[保留清单 In Scope]
+- M1 账套与基础资料：
+  * 多账套创建与切换（单文件物理隔离）
+  * 《小企业会计准则》预置多级会计科目树
+  * 期初余额录入与试算平衡校验
+  * 基础辅助核算（客户、供应商、部门、项目）
+- M2 凭证管理引擎（含审核流）：
+  * 键盘流录凭证、借贷平衡强校验、凭证字号自动顺号
+  * 三级状态机：草稿 (DRAFT) -> 已审核 (AUDITED) -> 已记账 (POSTED)，支持反审核
+  * 红字冲销凭证、常用凭证模板（用于替代折旧/工资等重复分录）
+  * 本地附件相对路径关联
+- M3 账簿查询：
+  * 科目余额表、总账、明细账、序时账
+  * 辅助核算余额表/明细账
+  * 点击穿透联查原始记账凭证
+- M4 财务报表（三大表齐备）：
+  * 资产负债表、利润表
+  * 现金流量表（基于现金/银行类科目凭证分录指定现金流项目）
+  * 内置取数公式引擎与标准 Excel 导出
+- M5 期末处理：
+  * 自动结转损益（结转至“本年利润”）
+  * 试算平衡强制检查
+  * 期末结账（锁定期间）、逐期反结账
+- M6 出纳与资金（精简版）：
+  * 现金日记账、银行存款日记账
+  * 银行流水 CSV/Excel 导入并批量生成凭证草稿
+- M9 运维、迁移与自检：
+  * 一键打包备份与恢复（单账套 DB + 对应附件目录）
+  * 通用 Excel 科目/凭证导入导出
+  * 关键操作日志（结账/反结账/审核/删凭证）
+  * 全库账务一致性自检工具（verify-ledger）
+
+[明确砍掉清单 Out of Scope]
+- 不做多币别与期末调汇（锁定纯人民币 RMB）
+- 不做多栏账
+- 不做银行对账单自动勾稽与银行余额调节表
+- 不做 M7 发票管理与税务测算
+- 不做 M8 固定资产卡片与工资模块
+- 不做多用户账号权限体系、局域网联机、云端 SaaS、银企直连与报税接口
+
+
+三、仓库目录结构规范（契约优先，保障先 B 后 D 平滑切换）
+------------------------------------------------------------------------
+local-accounting/
+├── AGENT_WORKBOOK.txt             # 本施工工作书（权威规范）
+├── contracts/
+│   ├── openapi.yaml               # 前后端唯一接口契约（B与D必须100%对齐）
+│   └── schema.sql                 # SQLite 权威建表脚本（B与D共用同一份DDL）
+├── seeds/
+│   ├── small_biz_accounts.json    # 《小企业会计准则》预置科目
+│   ├── cash_flow_items.json       # 小企业现金流量表主表项目编码
+│   └── report_formulas.json       # 资产负债表/利润表取数公式定义
+├── frontend/                      # React + TypeScript + Vite（编译为纯静态 dist/）
+├── backend-py/                    # Phase 0-3：FastAPI + SQLite + openpyxl
+├── backend-go/                    # Phase 4：Go + 纯Go SQLite + excelize + embed.FS
+├── tests/
+│   └── e2e_contract/              # 语言无关的 HTTP 契约与账务不变量测试集（B与D通用）
+└── data/                          # 运行时数据目录（.gitignore 忽略）
+    ├── ledgers/                   # {ledger_id}.db
+    └── attachments/               # {ledger_id}/{YYYY-MM}/
+
+
+四、SQLite 核心数据模型（权威草案）
+------------------------------------------------------------------------
+1. accounts (会计科目表)：
+   id, code (UNIQUE), name, parent_code, category (ASSET/LIABILITY/EQUITY/COST/PROFIT_LOSS),
+   direction (1借/-1贷), is_leaf (仅末级可挂分录), aux_types (JSON数组), is_active
+2. aux_items (辅助核算档案表)：
+   id, aux_type (customer/supplier/department/project), code, name, is_active
+3. accounting_periods (会计期间状态表)：
+   period ('YYYY-MM' PK), is_closed (0/1), closed_at
+4. cash_flow_items (现金流量表项目字典表)：
+   code (PK), name, category (OPERATING/INVESTING/FINANCING), direction (1流入/-1流出)
+5. vouchers (记账凭证主表)：
+   id, period, voucher_word, voucher_no, voucher_date,
+   status ('DRAFT'|'AUDITED'|'POSTED'), prepared_by, audited_by, audited_at, posted_at,
+   attachment_cnt, attachment_path (相对路径), created_at
+6. voucher_lines (凭证分录明细表 - 账簿与报表的唯一真相源)：
+   id, voucher_id (FK), line_no, summary, account_code (FK), aux_item_id (FK),
+   debit_cents (INTEGER >= 0), credit_cents (INTEGER >= 0), cash_flow_code (FK)
+   约束：单行仅允许借方>0或贷方>0，不可同时>0或同时=0。
+7. opening_balances (期初余额表)：
+   account_code, aux_item_id (0表示非辅助汇总), opening_cents (INTEGER)
+8. bank_statements (银行/现金流水暂存表)：
+   id, account_code, tx_date, counterparty, summary, amount_cents, linked_voucher_id, import_batch_id
+
+
+五、Agent 施工红线（Hard Invariants，违反即判失败）
+------------------------------------------------------------------------
+1. 严禁浮点数存储与计算金额：数据库一律使用 INTEGER（单位：分）；Python 层统一使用 int 或 Decimal；Go 层统一使用 int64。禁止任何 float/double 参与金额运算。
+2. 借贷必相等事务锁：凭证写入或更新必须在单数据库事务内校验 SUM(debit_cents) == SUM(credit_cents)、分录行数 >= 2、且所有科目均为末级科目（is_leaf = 1），不满足则回滚拒绝。
+3. 凭证状态机与锁期不可篡改：
+   - 仅 DRAFT 允许修改/删除；AUDITED 必须先反审核回退至 DRAFT；仅 AUDITED 允许过账为 POSTED。
+   - 期间一旦结账（is_closed = 1），该期及之前所有凭证锁定，严禁增删改或反审核；纠错仅允许红字冲销或逐期反结账。
+4. 现金流量勾稽门禁：涉及现金/银行科目（1001/1002）且非纯内部资金划转的凭证，须提示或强制指定 cash_flow_code，确保现金流量表净增加额与资产负债表货币资金变动额可核对。
+5. 领域内核与 UI 强解耦：所有会计规则封装在独立 domain/accounting_engine 模块中，脱离 HTTP 与前端可独立运行全部单元测试；账簿与报表必须支持从期初余额 + 已过账凭证全量重算。
+6. 契约与测试不可破坏：Phase 4 切换至 Go 时，严禁修改 contracts/openapi.yaml 与 tests/e2e_contract/ 断言，Go 后端必须 100% 通过全部既有测试。
+7. Win11 低配主机约束：固定监听 127.0.0.1；前端禁止引入重型 UI 组件库，大表格强制后端分页；无常驻后台守护进程（无 Redis/Docker），关闭即释放内存。
+
+
+六、分阶段施工计划与验收门禁（严格串行）
+------------------------------------------------------------------------
+- Phase 0（架构冻结与契约初始化）：
+  产出：contracts/schema.sql、contracts/openapi.yaml、seeds/*.json、前后端基础脚手架与测试框架。
+  门禁：建表脚本可重复初始化；预置小企业科目树与现金流项目校验无孤儿节点。
+
+- Phase 1（最小记账与审核闭环：M1 + M2 + M3）：
+  产出：多账套、期初余额与试算平衡、凭证增删改查/审核/反审核/过账/红冲/模板/附件路径、科目余额表/总账/明细账/序时账/辅助核算账簿。
+  门禁：pytest 通过借贷不平拦截、未审核禁止过账、已审核禁止直接修改、随机 500 笔凭证总账与明细账逐分对齐。
+
+- Phase 2（期末处理与三大报表：M4 + M5）：
+  产出：自动结转损益、结账/反结账锁期、资产负债表/利润表/现金流量表取数引擎与 Excel 导出。
+  门禁：模拟跨 3 个会计期间完整小微企业业务，资产负债表平、利润表与本年利润一致、现金流量表净增加额与货币资金期末期初差额一致。
+
+- Phase 3（出纳导入与本地运维：M6 + M9）：
+  产出：现金/银行日记账、银行流水 CSV/Excel 导入转凭证草稿、一键备份恢复、Excel 科目/凭证导入导出、关键操作日志、verify-ledger 一致性自检。
+  门禁：全量导出并在新账套恢复后重算余额表 100% 一致；verify-ledger 可检出人为篡改的脏数据。
+
+- Phase 4（Go 单二进制平移与 Win11 打包）：
+  产出：按 openapi.yaml 实现 backend-go/，使用 embed.FS 内嵌前端 dist/，编译 Win11 单 .exe（双击自动打开默认浏览器）。
+  门禁：100% 通过 tests/e2e_contract/ 全部用例；Win11 运行空载内存 < 50MB。
