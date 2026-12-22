@@ -1,0 +1,127 @@
+{
+  "schema_version": "1.0",
+  "dataset": "cash_flow_items",
+  "standard": "小企业会计准则",
+  "form_code": "会小企03表",
+  "source_url": "https://kjs.mof.gov.cn/zhengcefabu/201111/t20111107_605525.htm",
+  "verification_url": "https://www.dongao.com/fgk/xqykjzz/20180130848148.shtml",
+  "notes": [
+    "code采用现金流量表主表行次的两位零填充形式；仅包含可对凭证分录进行项目指定的16个流入/流出明细项目。",
+    "净额、现金净增加额、期初现金余额、期末现金余额不进入分类字典，由report_formulas.json计算。",
+    "direction=1为现金流入方向，-1为现金流出方向；凭证标签记在库存现金、银行存款、其他货币资金类分录上。"
+  ],
+  "items": [
+    {
+      "code": "01",
+      "name": "销售产成品、商品、提供劳务收到的现金",
+      "category": "OPERATING",
+      "direction": 1,
+      "sort_order": 1
+    },
+    {
+      "code": "02",
+      "name": "收到其他与经营活动有关的现金",
+      "category": "OPERATING",
+      "direction": 1,
+      "sort_order": 2
+    },
+    {
+      "code": "03",
+      "name": "购买原材料、商品、接受劳务支付的现金",
+      "category": "OPERATING",
+      "direction": -1,
+      "sort_order": 3
+    },
+    {
+      "code": "04",
+      "name": "支付的职工薪酬",
+      "category": "OPERATING",
+      "direction": -1,
+      "sort_order": 4
+    },
+    {
+      "code": "05",
+      "name": "支付的税费",
+      "category": "OPERATING",
+      "direction": -1,
+      "sort_order": 5
+    },
+    {
+      "code": "06",
+      "name": "支付其他与经营活动有关的现金",
+      "category": "OPERATING",
+      "direction": -1,
+      "sort_order": 6
+    },
+    {
+      "code": "08",
+      "name": "收回短期投资、长期债权投资和长期股权投资收到的现金",
+      "category": "INVESTING",
+      "direction": 1,
+      "sort_order": 8
+    },
+    {
+      "code": "09",
+      "name": "取得投资收益收到的现金",
+      "category": "INVESTING",
+      "direction": 1,
+      "sort_order": 9
+    },
+    {
+      "code": "10",
+      "name": "处置固定资产、无形资产和其他非流动资产收回的现金净额",
+      "category": "INVESTING",
+      "direction": 1,
+      "sort_order": 10
+    },
+    {
+      "code": "11",
+      "name": "短期投资、长期债权投资和长期股权投资支付的现金",
+      "category": "INVESTING",
+      "direction": -1,
+      "sort_order": 11
+    },
+    {
+      "code": "12",
+      "name": "购建固定资产、无形资产和其他非流动资产支付的现金",
+      "category": "INVESTING",
+      "direction": -1,
+      "sort_order": 12
+    },
+    {
+      "code": "14",
+      "name": "取得借款收到的现金",
+      "category": "FINANCING",
+      "direction": 1,
+      "sort_order": 14
+    },
+    {
+      "code": "15",
+      "name": "吸收投资者投资收到的现金",
+      "category": "FINANCING",
+      "direction": 1,
+      "sort_order": 15
+    },
+    {
+      "code": "16",
+      "name": "偿还借款本金支付的现金",
+      "category": "FINANCING",
+      "direction": -1,
+      "sort_order": 16
+    },
+    {
+      "code": "17",
+      "name": "偿还借款利息支付的现金",
+      "category": "FINANCING",
+      "direction": -1,
+      "sort_order": 17
+    },
+    {
+      "code": "18",
+      "name": "分配利润支付的现金",
+      "category": "FINANCING",
+      "direction": -1,
+      "sort_order": 18
+    }
+  ]
+}

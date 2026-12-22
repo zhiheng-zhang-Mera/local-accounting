@@ -1,0 +1,3075 @@
+# local-accounting 前后端唯一接口契约
+# Phase 0 冻结；Python 后端与 Go 后端必须 100% 对齐。
+# 由 OpenAPI 3.0.3 描述；金额字段全部为整数分（int64）。
+openapi: 3.0.3
+info:
+  title: Local Accounting API
+  version: 1.0.0
+  description: |
+    本地版小微企业复式记账软件的唯一 API 契约。Phase 0 冻结后，Python（方案 B）与 Go（方案 D）后端均须实现同一契约，前端至 Phase 4 无需改动。所有 HTTP 服务只监听 127.0.0.1，不提供鉴权、云端或局域网入口。
+
+    全局约定：
+    - 金额一律为整数分（int64，字段后缀 `_cents`），JSON 与 SQLite 都不出现浮点金额；前端只做整数分到元的格式化展示。
+    - 日期为 `YYYY-MM-DD`，期间为 `YYYY-MM`，时间戳为 UTC RFC 3339。数据库存储文本、计算时只认日期部分。
+    - 业务 URL：`/api/v1/ledgers/{ledger_id}/...`。ledger_id 为 UUID；一账套一 SQLite 文件。
+    - 大表列表（凭证、分录、余额表、流水、日志）强制后端分页；标准科目等有界字典返回数组。`page` 从 1 开始，`page_size` 最大 500。
+    - 错误统一为 `{"error":{"code":"...","message":"...","details":...}}`。校验/账务门禁通常 422，状态机或锁期冲突 409，不存在 404。
+    - 所有余额、账簿、报表必须可由「期初余额 + 已过账凭证」全量重算；DRAFT/AUDITED 凭证不进入账簿与报表发生额。
+    - 凭证状态机仅允许 DRAFT→AUDITED→POSTED、AUDITED→DRAFT、DRAFT→DRAFT；POSTED 不可修改/删除/反审核，只能红字冲销或先逐期反结账（如适用）。
+    - 期间结账锁本期及之前全部期间；反结账必须从最新已结账期间逐期逆序。
+    - 凭证写入/修改与审核、过账均在单事务内强制校验：至少 2 行、每行恰好一个方向大于 0、借贷总额逐分相等、科目为启用末级且辅助核算匹配。
+    - 涉及 1001 库存现金、1002 银行存款、1012 其他货币资金及其后代且含非纯内部划转的凭证，必须给现金类分录指定 cash_flow_code；缺失返回 422 CASH_FLOW_REQUIRED 并列出缺失行，客户端补齐后重提，不存在跳过门禁的标志位。
+    - 本契约还冻结了报表公式的语义（见 seeds/report_formulas.json）：acct(code)、line(line_no)、cf(code)、cash_opening()、cash_closing()。资产负债表列 closing/opening，利润表与现金流量表列 ytd/mtd，三表分别对应 primary/secondary 两列。
+    - 附件只存本地文件，数据库仅存相对路径与数量；备份 ZIP 不通过 JSON 传输。Markdown/HTML 文档由人工与静态校验维护，不使用 FastAPI 自动生成的 schema 替代本文件。
+servers:
+- url: http://127.0.0.1:8000
+  description: 仅本机回环地址；LAN 绑定被禁止。
+tags:
+- name: System
+  description: 服务探针
+- name: Ledgers
+  description: 多账套注册、创建与恢复
+- name: Master data
+  description: 科目、辅助核算、期初、期间与现金流项目
+- name: Vouchers
+  description: 凭证状态机、模板、附件与结转
+- name: Reports
+  description: 三大财务报表与标准 Excel 导出
+- name: Books
+  description: 总账、明细账、序时账与辅助核算账簿
+- name: Bank
+  description: 银行/现金流水导入与批量生成草稿
+- name: Operations
+  description: 备份恢复、审计日志与全库自检
+paths:
+  /api/v1/health:
+    get:
+      tags:
+      - System
+      summary: 读取服务与契约版本
+      operationId: getHealth
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /api/v1/ledgers:
+    get:
+      tags: &id001
+      - Ledgers
+      summary: 列出本机账套
+      operationId: listLedgers
+      responses:
+        '200':
+          description: 账套列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Ledger'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+    post:
+      tags: *id001
+      summary: 创建账套并初始化准则种子
+      operationId: createLedger
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ledger'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 一账套一 SQLite 文件，落盘 data/ledgers/{id}.db；创建时应用 schema.sql 并导入预置科目与现金流项目。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LedgerCreate'
+  /api/v1/ledgers/restore:
+    post:
+      tags: *id001
+      summary: 从备份 ZIP 恢复为新账套
+      operationId: restoreLedger
+      responses:
+        '201':
+          description: 恢复成功并返回新账套
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ledger'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 备份 ZIP 必须包含单个账套 DB 与对应附件目录。恢复绝不覆盖现有账套；先校验归档路径穿越、数据库完整性与 schema_version。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file: &id003
+                  type: string
+                  format: binary
+  /api/v1/ledgers/{ledger_id}:
+    get:
+      tags: *id001
+      summary: 读取账套信息
+      operationId: getLedger
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ledger'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+    patch:
+      tags: *id001
+      summary: 修改账套名称或企业名称
+      operationId: updateLedger
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ledger'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LedgerUpdate'
+  /api/v1/ledgers/{ledger_id}/accounts:
+    get:
+      tags: &id002
+      - Master data
+      summary: 读取会计科目表
+      operationId: listAccounts
+      responses:
+        '200':
+          description: 按科目编码升序的科目数组
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Account'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 返回扁平数组，前端按 parent_code 构建树；科目数量有界，不适用大表分页。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - name: category
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/AccountCategory'
+      - name: active_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: true
+    post:
+      tags: *id002
+      summary: 新增会计科目
+      operationId: createAccount
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 新增子科目时父科目必须存在且尚无凭证/期初发生额；成功后父科目 is_leaf 置为 false。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountCreate'
+  /api/v1/ledgers/{ledger_id}/accounts/{account_code}:
+    get:
+      tags: *id002
+      summary: 读取单个会计科目
+      operationId: getAccount
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/AccountCodePath'
+    patch:
+      tags: *id002
+      summary: 修改会计科目名称、辅助核算或启用状态
+      operationId: updateAccount
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/AccountCodePath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountUpdate'
+  /api/v1/ledgers/{ledger_id}/accounts/export:
+    get:
+      tags: *id002
+      summary: 导出科目 Excel
+      operationId: exportAccounts
+      responses:
+        '200':
+          description: 科目 Excel 工作簿
+          headers:
+            Content-Disposition:
+              description: attachment; filename 示例：accounts.xlsx
+              schema:
+                type: string
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: *id003
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+  /api/v1/ledgers/{ledger_id}/accounts/import:
+    post:
+      tags: *id002
+      summary: 导入科目 Excel
+      operationId: importAccounts
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportSummary'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 原子导入；任何行校验失败整批回滚并返回 422 IMPORT_FAILED。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file: *id003
+  /api/v1/ledgers/{ledger_id}/aux-items:
+    get:
+      tags: *id002
+      summary: 读取辅助核算档案
+      operationId: listAuxItems
+      responses:
+        '200':
+          description: 辅助核算档案列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuxItem'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/AuxTypeQuery'
+      - name: active_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: true
+    post:
+      tags: *id002
+      summary: 新增客户/供应商/部门/项目档案
+      operationId: createAuxItem
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuxItem'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuxItemCreate'
+  /api/v1/ledgers/{ledger_id}/aux-items/{aux_item_id}:
+    patch:
+      tags: *id002
+      summary: 修改辅助核算档案
+      operationId: updateAuxItem
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuxItem'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/AuxItemIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuxItemUpdate'
+  /api/v1/ledgers/{ledger_id}/opening-balances:
+    get:
+      tags: *id002
+      summary: 读取期初余额与试算平衡
+      operationId: getOpeningBalances
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpeningBalanceView'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+    put:
+      tags: *id002
+      summary: 全量保存期初余额
+      operationId: replaceOpeningBalances
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpeningBalanceView'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 只允许末级科目；有 aux_types 的科目必须按允许类型的辅助项分行。存在已过账凭证后返回 409 OPENING_LOCKED。允许临时不平衡保存，但试算不平衡时禁止审核、过账、结转及结账（422
+        OPENING_UNBALANCED）。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpeningBalancesReplace'
+  /api/v1/ledgers/{ledger_id}/periods:
+    get:
+      tags: *id002
+      summary: 读取会计期间状态
+      operationId: listPeriods
+      responses:
+        '200':
+          description: 按期间升序的期间数组
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AccountingPeriod'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+  /api/v1/ledgers/{ledger_id}/periods/{period}/close:
+    post:
+      tags: &id004
+      - Vouchers
+      summary: 期末结账并锁定期间
+      operationId: closePeriod
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountingPeriod'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 必须按期顺序结账；要求试算平衡、期初平衡、该期凭证全部 POSTED、损益已结转。结账后该期及之前所有期间禁止任何凭证增删改、反审核、记账或结转。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodPath'
+  /api/v1/ledgers/{ledger_id}/periods/{period}/reopen:
+    post:
+      tags: *id004
+      summary: 逐期反结账
+      operationId: reopenPeriod
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountingPeriod'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 仅允许反结账最新已结账期间；已有更晚期间结账时返回 409 PERIOD_REOPEN_ORDER。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodPath'
+  /api/v1/ledgers/{ledger_id}/periods/{period}/carry-forward-profit:
+    post:
+      tags: *id004
+      summary: 自动生成结转损益凭证（DRAFT）
+      operationId: carryForwardProfit
+      responses:
+        '201':
+          description: 已生成结转凭证草稿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Voucher'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 将当期全部损益类科目余额结转至 3103 本年利润，返回借贷平衡的 DRAFT 凭证；该凭证仍须按普通流程审核、过账。每个期间仅允许一张有效结转凭证，重复调用返回 409 ALREADY_CARRIED_FORWARD。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CarryForwardRequest'
+  /api/v1/ledgers/{ledger_id}/cash-flow-items:
+    get:
+      tags: *id002
+      summary: 读取现金流量项目字典
+      operationId: listCashFlowItems
+      responses:
+        '200':
+          description: 按 sort_order 升序的现金流项目数组
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CashFlowItem'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+  /api/v1/ledgers/{ledger_id}/vouchers/next-number:
+    get:
+      tags: *id004
+      summary: 预览下一凭证号
+      operationId: nextVoucherNumber
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NextVoucherNumber'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 返回 max(voucher_no)+1；voucher_word 缺省为“记”。该接口只读，不预占号码。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodQuery'
+      - $ref: '#/components/parameters/VoucherWordQuery'
+  /api/v1/ledgers/{ledger_id}/vouchers:
+    get:
+      tags: *id004
+      summary: 分页查询凭证列表
+      operationId: listVouchers
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoucherPage'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 按 voucher_date DESC, voucher_no DESC 排序；列表只返回摘要字段，详情需读取单个凭证。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodQuery'
+      - $ref: '#/components/parameters/VoucherStatusQuery'
+      - $ref: '#/components/parameters/VoucherWordQuery'
+      - $ref: '#/components/parameters/KeywordQuery'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      tags: *id004
+      summary: 新建凭证草稿
+      operationId: createVoucher
+      responses:
+        '201':
+          description: 已创建草稿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Voucher'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 在单个 IMMEDIATE 事务内校验并保存 DRAFT 凭证：>=2 行、借贷总额相等、每行恰好一边金额>0、科目为启用末级、辅助核算类型匹配、现金流门禁（涉及现金类科目且非纯内部划转时缺少
+        cash_flow_code 返回 422 CASH_FLOW_REQUIRED）。任一项失败整体回滚并返回 422。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherCreate'
+  /api/v1/ledgers/{ledger_id}/vouchers/export:
+    get:
+      tags: *id004
+      summary: 导出期间凭证 Excel
+      operationId: exportVouchers
+      responses:
+        '200':
+          description: 凭证 Excel 工作簿
+          headers:
+            Content-Disposition:
+              description: attachment; filename 示例：vouchers-2026-12.xlsx
+              schema:
+                type: string
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: *id003
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodQuery'
+      - $ref: '#/components/parameters/VoucherStatusQuery'
+  /api/v1/ledgers/{ledger_id}/vouchers/import:
+    post:
+      tags: *id004
+      summary: 导入凭证 Excel 为草稿
+      operationId: importVouchers
+      responses:
+        '201':
+          description: 已导入草稿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportSummary'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 原子导入；所有凭证均按 createVoucher 的规则校验，失败整批回滚并返回 422 IMPORT_FAILED。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file: *id003
+  /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}:
+    get:
+      tags: *id004
+      summary: 读取凭证及分录
+      operationId: getVoucher
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Voucher'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/VoucherId'
+    put:
+      tags: *id004
+      summary: 全量修改凭证草稿
+      operationId: updateVoucher
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Voucher'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 仅 DRAFT 可修改；重建分录并重新执行全部借贷、科目、辅助核算、现金流门禁校验。非 DRAFT 返回 409 VOUCHER_NOT_DRAFT；期间已结账返回 409 PERIOD_CLOSED。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/VoucherId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherUpdate'
+    delete:
+      tags: *id004
+      summary: 删除凭证草稿
+      operationId: deleteVoucher
+      responses:
+        '204':
+          description: 已删除；级联删除分录并解除银行流水关联
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 仅 DRAFT 可删除；AUDITED 必须先反审核，POSTED 不可删除，只能红字冲销；期间已结账返回 409 PERIOD_CLOSED。写入审计日志。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/VoucherId'
+  /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/audit:
+    post:
+      tags: *id004
+      summary: 审核凭证 DRAFT -> AUDITED
+      operationId: auditVoucher
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Voucher'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 审核前再次校验借贷平衡、分录数与末级启用科目；期间必须开放。成功后写入 audited_by/audited_at 与审计日志，分录随即锁定。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/VoucherId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActorRequest'
+  /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/unaudit:
+    post:
+      tags: *id004
+      summary: 反审核 AUDITED -> DRAFT
+      operationId: unauditVoucher
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Voucher'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 仅 AUDITED 可反审核；期间已结账返回 409 PERIOD_CLOSED。成功后清空审核与过账字段并写入审计日志。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/VoucherId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActorRequest'
+  /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/post:
+    post:
+      tags: *id004
+      summary: 过账 AUDITED -> POSTED
+      operationId: postVoucher
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Voucher'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 仅 AUDITED 允许过账；期间必须开放，试算必须平衡。POSTED 后不可修改、删除或反审核，纠错只能红字冲销或逐期反结账。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/VoucherId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActorRequest'
+  /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/reverse:
+    post:
+      tags: *id004
+      summary: 红字冲销已过账凭证
+      operationId: reverseVoucher
+      responses:
+        '201':
+          description: 已生成红字冲销草稿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Voucher'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 对 POSTED 凭证生成一张新的 DRAFT 凭证：逐行交换借贷方向，保留科目、辅助项、现金流项目，记录 reversal_of_id。新凭证须走审核、过账流程。同一原凭证只允许冲销一次（409
+        ALREADY_REVERSED）。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/VoucherId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherReverseRequest'
+  /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/attachments:
+    get:
+      tags: *id004
+      summary: 列出凭证本地附件
+      operationId: listAttachments
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentList'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/VoucherId'
+    post:
+      tags: *id004
+      summary: 上传凭证附件（图片/PDF）
+      operationId: uploadAttachment
+      responses:
+        '201':
+          description: 附件已保存
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttachmentList'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 仅 DRAFT 可增删附件。文件保存在 data/attachments/{ledger_id}/{YYYY-MM}/{voucher_id}/，DB 只存相对目录与数量，不存 BLOB。允许
+        MIME/扩展名为 PNG、JPEG、WebP、PDF。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/VoucherId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file: *id003
+  /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/attachments/{file_name}:
+    get:
+      tags: *id004
+      summary: 下载或预览凭证附件
+      operationId: downloadAttachment
+      responses:
+        '200':
+          description: 附件二进制流
+          content:
+            application/octet-stream:
+              schema: *id003
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/VoucherId'
+      - $ref: '#/components/parameters/FileName'
+    delete:
+      tags: *id004
+      summary: 删除凭证附件
+      operationId: deleteAttachment
+      responses:
+        '204':
+          description: 附件已删除
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 仅 DRAFT 可删除；同步更新 attachment_cnt 与 attachment_path。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/VoucherId'
+      - $ref: '#/components/parameters/FileName'
+  /api/v1/ledgers/{ledger_id}/voucher-templates:
+    get:
+      tags: *id004
+      summary: 读取常用凭证模板
+      operationId: listVoucherTemplates
+      responses:
+        '200':
+          description: 模板数组
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/VoucherTemplate'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+    post:
+      tags: *id004
+      summary: 保存常用凭证模板
+      operationId: createVoucherTemplate
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoucherTemplate'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 模板保存时执行与凭证相同的借贷平衡、至少两行、启用末级科目、辅助核算及现金流标签校验。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherTemplateCreate'
+  /api/v1/ledgers/{ledger_id}/voucher-templates/{template_id}:
+    get:
+      tags: *id004
+      summary: 读取常用凭证模板
+      operationId: getVoucherTemplate
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoucherTemplate'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/TemplateId'
+    put:
+      tags: *id004
+      summary: 全量更新常用凭证模板
+      operationId: updateVoucherTemplate
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoucherTemplate'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/TemplateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherTemplateUpdate'
+    delete:
+      tags: *id004
+      summary: 删除常用凭证模板
+      operationId: deleteVoucherTemplate
+      responses:
+        '204':
+          description: 模板已删除
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/TemplateId'
+  /api/v1/ledgers/{ledger_id}/reports/balance-sheet:
+    get:
+      tags: &id005
+      - Reports
+      summary: 生成资产负债表
+      operationId: getBalanceSheet
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportResult'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 从期初余额 + 已过账凭证全量重算，不读取缓存余额。报表公式由 seeds/report_formulas.json 冻结；只读接口，不改变账务数据。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodQuery'
+  /api/v1/ledgers/{ledger_id}/reports/income-statement:
+    get:
+      tags: *id005
+      summary: 生成利润表
+      operationId: getIncomeStatement
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportResult'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 从期初余额 + 已过账凭证全量重算，不读取缓存余额。报表公式由 seeds/report_formulas.json 冻结；只读接口，不改变账务数据。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodQuery'
+  /api/v1/ledgers/{ledger_id}/reports/cash-flow-statement:
+    get:
+      tags: *id005
+      summary: 生成现金流量表
+      operationId: getCashFlowStatement
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportResult'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 从期初余额 + 已过账凭证全量重算，不读取缓存余额。报表公式由 seeds/report_formulas.json 冻结；只读接口，不改变账务数据。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodQuery'
+  /api/v1/ledgers/{ledger_id}/reports/{report_type}/export:
+    get:
+      tags: *id005
+      summary: 导出三大报表 Excel
+      operationId: exportReport
+      responses:
+        '200':
+          description: 标准 Excel 工作簿
+          headers:
+            Content-Disposition:
+              description: attachment; filename 示例：report-2026-12.xlsx
+              schema:
+                type: string
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: *id003
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 导出内容必须与同期间报表 JSON 逐分一致；金额列以分值整数计算后按元格式化写入，不经浮点运算。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - name: report_type
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/ReportType'
+      - $ref: '#/components/parameters/PeriodQuery'
+  /api/v1/ledgers/{ledger_id}/books/account-balances:
+    get:
+      tags: &id006
+      - Books
+      summary: 科目余额表（后端分页）
+      operationId: getAccountBalances
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountBalancePage'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 返回末级科目行；期初 = 期初余额 + 期初之前已过账凭证，发生额 = 本期已过账凭证，期末 = 期初 + 本期发生。金额按借/贷方向拆分列示。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodQuery'
+      - $ref: '#/components/parameters/IncludeZero'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/v1/ledgers/{ledger_id}/books/general-ledger:
+    get:
+      tags: *id006
+      summary: 总账（按期间汇总）
+      operationId: getGeneralLedger
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeneralLedgerResult'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 按科目+期间返回期初、本期借贷发生、期末；范围最多 12 个期间。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/AccountCodeQuery'
+      - $ref: '#/components/parameters/FromPeriodQuery'
+      - $ref: '#/components/parameters/ToPeriodQuery'
+  /api/v1/ledgers/{ledger_id}/books/detail-ledger:
+    get:
+      tags: *id006
+      summary: 明细账（分页分录）
+      operationId: getDetailLedger
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailLedgerResult'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 按凭证日期、字号、行号排序；包含该科目及其后代科目已过账分录，并可带辅助项信息。每条分录的 voucher_id 用于穿透读取原始凭证。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/AccountCodeQuery'
+      - $ref: '#/components/parameters/PeriodQuery'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/v1/ledgers/{ledger_id}/books/journal:
+    get:
+      tags: *id006
+      summary: 序时账（分页分录）
+      operationId: getJournal
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerEntryPage'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 按凭证日期、凭证字、凭证号、行号返回该期所有已过账分录；running_balance_cents 为 null。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodQuery'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/v1/ledgers/{ledger_id}/books/aux-balances:
+    get:
+      tags: *id006
+      summary: 辅助核算余额表（后端分页）
+      operationId: getAuxBalances
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuxBalancePage'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 按辅助项 + 末级科目组合列示期初、本期发生与期末余额；只包含已过账凭证。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodQuery'
+      - $ref: '#/components/parameters/AuxTypeQuery'
+      - $ref: '#/components/parameters/OptionalAccountCodeQuery'
+      - $ref: '#/components/parameters/IncludeZero'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/v1/ledgers/{ledger_id}/books/aux-detail:
+    get:
+      tags: *id006
+      summary: 辅助核算明细账（分页分录）
+      operationId: getAuxDetail
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetailLedgerResult'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 同时指定辅助项与科目，返回带滚动余额的已过账明细分录，并在 aux_item 中返回辅助项档案。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/AuxItemIdQuery'
+      - $ref: '#/components/parameters/AccountCodeQuery'
+      - $ref: '#/components/parameters/PeriodQuery'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/v1/ledgers/{ledger_id}/bank-statements/import:
+    post:
+      tags: &id007
+      - Bank
+      summary: 导入银行流水 CSV/Excel
+      operationId: importBankStatements
+      responses:
+        '201':
+          description: 已导入流水
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankImportResult'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: CSV/XLSX 表头：tx_date,counterparty,summary,amount。amount 为带符号的元金额字符串，最多两位小数（正流入、负流出）；解析必须使用 Decimal/字符串，不得转为
+        float。导入仅暂存流水，不自动生成凭证、不重复去重。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+              - file
+              properties:
+                file: *id003
+                account_code: &id010
+                  type: string
+                  pattern: ^[0-9]{4,12}$
+                  example: '100201'
+  /api/v1/ledgers/{ledger_id}/bank-statements:
+    get:
+      tags: *id007
+      summary: 分页读取银行/现金流水
+      operationId: listBankStatements
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BankStatementPage'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/OptionalAccountCodeQuery'
+      - name: import_batch_id
+        in: query
+        required: false
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+      - name: linked
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - all
+          - linked
+          - unlinked
+          default: all
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/v1/ledgers/{ledger_id}/bank-statements/generate-vouchers:
+    post:
+      tags: *id007
+      summary: 银行流水批量生成凭证草稿
+      operationId: generateVouchersFromBankStatements
+      responses:
+        '201':
+          description: 已生成凭证草稿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerateVouchersResult'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 每条映射生成一张 DRAFT 凭证并关联 linked_voucher_id；正金额借银行、贷对方科目，负金额借对方科目、贷银行。全部映射在同一事务内生成，任一失败整体回滚；现金流门禁同凭证录入。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerateVouchersRequest'
+  /api/v1/ledgers/{ledger_id}/backup:
+    get:
+      tags: &id008
+      - Operations
+      summary: 一键打包下载账套备份
+      operationId: exportBackup
+      responses:
+        '200':
+          description: 包含账套数据库与对应附件目录的 ZIP
+          headers:
+            Content-Disposition:
+              description: attachment; filename 示例：local-accounting-backup.zip
+              schema:
+                type: string
+          content:
+            application/zip:
+              schema: *id003
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 备份包包含一致性快照后的单账套 SQLite DB 和 data/attachments/{ledger_id}/（若存在）。使用 WAL-safe SQLite backup 或等效方法，不直接复制正在写入的
+        WAL 主文件。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+  /api/v1/ledgers/{ledger_id}/audit-logs:
+    get:
+      tags: *id008
+      summary: 分页读取关键操作日志
+      operationId: listAuditLogs
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditLogPage'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 按 occurred_at DESC, id DESC 排序。审核、反审核、过账、删除凭证、红冲、结账、反结账、恢复备份必须追加审计记录，且业务事务失败时日志一并回滚。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - name: action
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 60
+      - name: entity_type
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 40
+      - name: entity_id
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 80
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+  /api/v1/ledgers/{ledger_id}/verify:
+    post:
+      tags: *id008
+      summary: 运行全库账务一致性自检（verify-ledger）
+      operationId: verifyLedger
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifyLedgerResult'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 只读检查：PRAGMA integrity_check/foreign_key_check、凭证借贷平衡与行数、状态字段一致性、分录科目为末级、期初试算平衡、关闭期间无未过账凭证、现金净流量与货币资金变动勾稽等。发现人为篡改的脏数据时
+        ok=false 并逐项返回 issues。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+components:
+  schemas:
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: 稳定的机器可读错误码，如 VOUCHER_UNBALANCED、CASH_FLOW_REQUIRED、PERIOD_CLOSED。
+        message:
+          type: string
+          description: 面向用户的可读错误说明。
+        details:
+          type: object
+          additionalProperties: true
+          description: 可选的结构化错误明细；不同业务错误下形状由错误码定义。
+      required:
+      - code
+      - message
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        error:
+          $ref: '#/components/schemas/ErrorDetail'
+      required:
+      - error
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+        service:
+          type: string
+          enum:
+          - local-accounting
+        api_version:
+          type: string
+          example: 1.0.0
+        schema_version:
+          type: string
+          example: '1'
+      required:
+      - status
+      - service
+      - api_version
+      - schema_version
+    Ledger:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: 账套名称。
+        company_name:
+          type: string
+          maxLength: 120
+          description: 企业/编制单位名称。
+        created_at: &id009
+          type: string
+          format: date-time
+        updated_at: *id009
+      required:
+      - id
+      - name
+      - company_name
+      - created_at
+      - updated_at
+    LedgerCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        company_name:
+          type: string
+          maxLength: 120
+          default: ''
+      required:
+      - name
+    LedgerUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        company_name:
+          type: string
+          maxLength: 120
+      description: 至少提供一个字段。
+    AccountCategory:
+      type: string
+      enum:
+      - ASSET
+      - LIABILITY
+      - EQUITY
+      - COST
+      - PROFIT_LOSS
+    AuxType:
+      type: string
+      enum:
+      - customer
+      - supplier
+      - department
+      - project
+    Direction:
+      type: integer
+      enum:
+      - 1
+      - -1
+      description: 1=借方余额方向；-1=贷方余额方向。
+    VoucherWord:
+      type: string
+      enum:
+      - 记
+      - 收
+      - 付
+      - 转
+    VoucherStatus:
+      type: string
+      enum:
+      - DRAFT
+      - AUDITED
+      - POSTED
+    CashFlowCategory:
+      type: string
+      enum:
+      - OPERATING
+      - INVESTING
+      - FINANCING
+    ReportType:
+      type: string
+      enum:
+      - balance_sheet
+      - income_statement
+      - cash_flow_statement
+    Account:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        code: *id010
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        parent_code:
+          type: string
+          pattern: ^[0-9]{4,12}$
+          example: '100201'
+          nullable: true
+        category:
+          $ref: '#/components/schemas/AccountCategory'
+        direction:
+          $ref: '#/components/schemas/Direction'
+        is_leaf:
+          type: boolean
+          description: 仅末级科目可挂凭证分录。
+        aux_types:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuxType'
+          uniqueItems: true
+          description: 该末级科目要求挂接的辅助核算类型。
+        is_active:
+          type: boolean
+        created_at: *id009
+      required:
+      - id
+      - code
+      - name
+      - parent_code
+      - category
+      - direction
+      - is_leaf
+      - aux_types
+      - is_active
+      - created_at
+    AccountCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        code: *id010
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        parent_code:
+          type: string
+          pattern: ^[0-9]{4,12}$
+          example: '100201'
+          nullable: true
+        category:
+          $ref: '#/components/schemas/AccountCategory'
+        direction:
+          $ref: '#/components/schemas/Direction'
+        aux_types:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuxType'
+          uniqueItems: true
+          default: []
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - code
+      - name
+      - parent_code
+      - category
+      - direction
+    AccountUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        aux_types:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuxType'
+          uniqueItems: true
+        is_active:
+          type: boolean
+      description: 只能修改名称、辅助核算配置和启用状态；科目编码、父级、类别与方向不可修改。至少提供一个字段。
+    AuxItem:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        aux_type:
+          $ref: '#/components/schemas/AuxType'
+        code:
+          type: string
+          minLength: 1
+          maxLength: 40
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        is_active:
+          type: boolean
+      required:
+      - id
+      - aux_type
+      - code
+      - name
+      - is_active
+    AuxItemCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        aux_type:
+          $ref: '#/components/schemas/AuxType'
+        code:
+          type: string
+          minLength: 1
+          maxLength: 40
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - aux_type
+      - code
+      - name
+    AuxItemUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        is_active:
+          type: boolean
+    OpeningBalance:
+      type: object
+      additionalProperties: false
+      properties:
+        account_code: *id010
+        aux_item_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: null 等价于数据库中的 0，表示非辅助汇总行。
+          nullable: true
+        opening_cents:
+          type: integer
+          format: int64
+          description: 期初余额（整数分），按科目正常方向为正：direction=1 时借方为正，direction=-1 时贷方为正。
+      required:
+      - account_code
+      - aux_item_id
+      - opening_cents
+    OpeningBalanceInput:
+      type: object
+      additionalProperties: false
+      properties:
+        account_code: *id010
+        aux_item_id:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        opening_cents:
+          type: integer
+          format: int64
+          description: 整数分；允许暂时录入不平衡的期初数据，以 balanced 标识是否试算平衡。
+      required:
+      - account_code
+      - opening_cents
+    TrialBalanceSummary:
+      type: object
+      additionalProperties: false
+      properties:
+        debit_total_cents:
+          type: integer
+          format: int64
+        credit_total_cents:
+          type: integer
+          format: int64
+        difference_cents:
+          type: integer
+          format: int64
+          description: 借方合计 - 贷方合计。
+        balanced:
+          type: boolean
+      required:
+      - debit_total_cents
+      - credit_total_cents
+      - difference_cents
+      - balanced
+    OpeningBalanceView:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OpeningBalance'
+        summary:
+          $ref: '#/components/schemas/TrialBalanceSummary'
+      required:
+      - items
+      - summary
+    OpeningBalancesReplace:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OpeningBalanceInput'
+          description: 全量替换期初余额。空数组清空。
+      required:
+      - items
+    AccountingPeriod:
+      type: object
+      additionalProperties: false
+      properties:
+        period: &id011
+          type: string
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+          example: 2026-12
+        is_closed:
+          type: boolean
+        closed_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - period
+      - is_closed
+      - closed_at
+    CarryForwardRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+          minLength: 1
+          maxLength: 80
+        voucher_date:
+          type: string
+          format: date
+          description: 结转凭证日期；缺省使用该期间最后一天。
+        voucher_word:
+          $ref: '#/components/schemas/VoucherWord'
+      required:
+      - actor
+    CashFlowItem:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          pattern: ^[0-9]{2}$
+          example: '01'
+        name:
+          type: string
+        category:
+          $ref: '#/components/schemas/CashFlowCategory'
+        direction:
+          $ref: '#/components/schemas/Direction'
+        sort_order:
+          type: integer
+          format: int32
+          minimum: 0
+      required:
+      - code
+      - name
+      - category
+      - direction
+      - sort_order
+    VoucherLineInput:
+      type: object
+      additionalProperties: false
+      properties:
+        summary:
+          type: string
+          minLength: 1
+          maxLength: 300
+        account_code: *id010
+        aux_item_id:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        debit_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        credit_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        cash_flow_code:
+          type: string
+          pattern: ^[0-9]{2}$
+          nullable: true
+      required:
+      - summary
+      - account_code
+      - debit_cents
+      - credit_cents
+      description: 每行必须恰好一个方向金额大于 0；涉及 1001/1002/1012 类现金科目且非纯内部划转时必须给现金类分录指定 cash_flow_code，否则返回 422 CASH_FLOW_REQUIRED。
+    VoucherLine:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        line_no:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 服务端按输入顺序从 1 连续编号。
+        summary:
+          type: string
+          minLength: 1
+          maxLength: 300
+        account_code: *id010
+        aux_item_id:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        debit_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        credit_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        cash_flow_code:
+          type: string
+          pattern: ^[0-9]{2}$
+          nullable: true
+      required:
+      - id
+      - line_no
+      - summary
+      - account_code
+      - aux_item_id
+      - debit_cents
+      - credit_cents
+      - cash_flow_code
+    VoucherCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        voucher_date:
+          type: string
+          format: date
+        voucher_word:
+          $ref: '#/components/schemas/VoucherWord'
+        voucher_no:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 缺省由服务端按 period + voucher_word 顺号；显式传入则校验唯一性。
+        prepared_by:
+          type: string
+          maxLength: 80
+          default: ''
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/VoucherLineInput'
+          minItems: 2
+      required:
+      - voucher_date
+      - lines
+    VoucherUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        voucher_date:
+          type: string
+          format: date
+        voucher_word:
+          $ref: '#/components/schemas/VoucherWord'
+        voucher_no:
+          type: integer
+          format: int64
+          minimum: 1
+        prepared_by:
+          type: string
+          maxLength: 80
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/VoucherLineInput'
+          minItems: 2
+          description: 全量替换分录；line_no 重新按顺序生成。
+      required:
+      - voucher_date
+      - voucher_word
+      - voucher_no
+      - prepared_by
+      - lines
+    VoucherSummary:
+      type: object
+      additionalProperties: false
+      properties:
+        id: &id013
+          type: integer
+          format: int64
+          minimum: 1
+        period: *id011
+        voucher_word: &id014
+          $ref: '#/components/schemas/VoucherWord'
+        voucher_no: &id015
+          type: integer
+          format: int64
+          minimum: 1
+        voucher_date: &id016
+          type: string
+          format: date
+        status: &id017
+          $ref: '#/components/schemas/VoucherStatus'
+        prepared_by: &id018
+          type: string
+        audited_by: &id019
+          type: string
+          nullable: true
+        audited_at: &id020
+          type: string
+          format: date-time
+          nullable: true
+        posted_at: &id021
+          type: string
+          format: date-time
+          nullable: true
+        attachment_cnt: &id012
+          type: integer
+          format: int32
+          minimum: 0
+        attachment_path: &id022
+          type: string
+          description: 相对于 data/ 的附件目录；无附件时为 null。
+          nullable: true
+        reversal_of_id: &id023
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        created_at: *id009
+        updated_at: *id009
+        line_count: *id012
+        debit_total_cents: &id024
+          type: integer
+          format: int64
+        credit_total_cents: &id025
+          type: integer
+          format: int64
+      required:
+      - id
+      - period
+      - voucher_word
+      - voucher_no
+      - voucher_date
+      - status
+      - prepared_by
+      - audited_by
+      - audited_at
+      - posted_at
+      - attachment_cnt
+      - attachment_path
+      - reversal_of_id
+      - created_at
+      - updated_at
+      - line_count
+      - debit_total_cents
+      - credit_total_cents
+    Voucher:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id013
+        period: *id011
+        voucher_word: *id014
+        voucher_no: *id015
+        voucher_date: *id016
+        status: *id017
+        prepared_by: *id018
+        audited_by: *id019
+        audited_at: *id020
+        posted_at: *id021
+        attachment_cnt: *id012
+        attachment_path: *id022
+        reversal_of_id: *id023
+        created_at: *id009
+        updated_at: *id009
+        line_count: *id012
+        debit_total_cents: *id024
+        credit_total_cents: *id025
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/VoucherLine'
+      required:
+      - id
+      - period
+      - voucher_word
+      - voucher_no
+      - voucher_date
+      - status
+      - prepared_by
+      - audited_by
+      - audited_at
+      - posted_at
+      - attachment_cnt
+      - attachment_path
+      - reversal_of_id
+      - created_at
+      - updated_at
+      - line_count
+      - debit_total_cents
+      - credit_total_cents
+      - lines
+    VoucherPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/VoucherSummary'
+        total: *id012
+        page:
+          type: integer
+          format: int64
+          minimum: 1
+        page_size:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 500
+      required:
+      - items
+      - total
+      - page
+      - page_size
+    ActorRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+          minLength: 1
+          maxLength: 80
+      required:
+      - actor
+    VoucherReverseRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+          minLength: 1
+          maxLength: 80
+        voucher_date:
+          type: string
+          format: date
+          description: 红字冲销凭证日期，缺省与原凭证相同；原期间已结账时须指定当前开放期间日期。
+        voucher_word:
+          $ref: '#/components/schemas/VoucherWord'
+        summary:
+          type: string
+          maxLength: 300
+          description: 覆盖冲销凭证的摘要前缀/全文，缺省自动生成。
+      required:
+      - actor
+    NextVoucherNumber:
+      type: object
+      additionalProperties: false
+      properties:
+        period: *id011
+        voucher_word:
+          $ref: '#/components/schemas/VoucherWord'
+        voucher_no:
+          type: integer
+          format: int64
+          minimum: 1
+      required:
+      - period
+      - voucher_word
+      - voucher_no
+    AttachmentItem:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: 存储文件名（已净化，不含目录）。
+        relative_path:
+          type: string
+          description: 相对于 data/ 的附件文件路径。
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        content_type:
+          type: string
+      required:
+      - name
+      - relative_path
+      - size_bytes
+      - content_type
+    AttachmentList:
+      type: object
+      additionalProperties: false
+      properties:
+        voucher_id:
+          type: integer
+          format: int64
+          minimum: 1
+        directory:
+          type: string
+          description: 相对于 data/ 的附件目录；无附件时为 null。
+          nullable: true
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AttachmentItem'
+      required:
+      - voucher_id
+      - directory
+      - items
+    VoucherTemplateLine:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        line_no:
+          type: integer
+          format: int64
+          minimum: 1
+        summary:
+          type: string
+          minLength: 1
+          maxLength: 300
+        account_code: *id010
+        aux_item_id:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        debit_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        credit_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        cash_flow_code:
+          type: string
+          pattern: ^[0-9]{2}$
+          nullable: true
+      required:
+      - id
+      - line_no
+      - summary
+      - account_code
+      - aux_item_id
+      - debit_cents
+      - credit_cents
+      - cash_flow_code
+    VoucherTemplate:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 300
+        is_active:
+          type: boolean
+        created_at: *id009
+        updated_at: *id009
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/VoucherTemplateLine'
+          minItems: 2
+      required:
+      - id
+      - name
+      - description
+      - is_active
+      - created_at
+      - updated_at
+      - lines
+    VoucherTemplateCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 300
+          default: ''
+        is_active:
+          type: boolean
+          default: true
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/VoucherLineInput'
+          minItems: 2
+      required:
+      - name
+      - lines
+    VoucherTemplateUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 300
+        is_active:
+          type: boolean
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/VoucherLineInput'
+          minItems: 2
+      required:
+      - name
+      - description
+      - is_active
+      - lines
+    ReportRow:
+      type: object
+      additionalProperties: false
+      properties:
+        line_no:
+          type: string
+          description: 标准报表行次，字符串形式。
+        label:
+          type: string
+        kind:
+          type: string
+          enum:
+          - item
+          - memo
+          - subtotal
+          - total
+        side:
+          type: string
+          enum:
+          - asset
+          - liability_equity
+          nullable: true
+        section:
+          type: string
+          nullable: true
+        primary_cents:
+          type: integer
+          format: int64
+          description: 第一列金额：期末余额 / 本年累计金额。
+        secondary_cents:
+          type: integer
+          format: int64
+          description: 第二列金额：年初余额 / 本月金额。
+      required:
+      - line_no
+      - label
+      - kind
+      - side
+      - section
+      - primary_cents
+      - secondary_cents
+    ReportCheck:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+        label:
+          type: string
+        column:
+          type: string
+          enum:
+          - primary
+          - secondary
+        passed:
+          type: boolean
+        difference_cents:
+          type: integer
+          format: int64
+          description: 校验公式求值结果；应为 0。
+      required:
+      - code
+      - label
+      - column
+      - passed
+      - difference_cents
+    ReportResult:
+      type: object
+      additionalProperties: false
+      properties:
+        report:
+          $ref: '#/components/schemas/ReportType'
+        title:
+          type: string
+        form_code:
+          type: string
+          example: 会小企01表
+        period: *id011
+        currency:
+          type: string
+          enum:
+          - CNY
+        unit:
+          type: string
+          enum:
+          - cent
+        primary_heading:
+          type: string
+        secondary_heading:
+          type: string
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReportRow'
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReportCheck'
+        generated_at: *id009
+      required:
+      - report
+      - title
+      - form_code
+      - period
+      - currency
+      - unit
+      - primary_heading
+      - secondary_heading
+      - rows
+      - checks
+      - generated_at
+    AccountBalanceRow:
+      type: object
+      additionalProperties: false
+      properties:
+        account_code: *id010
+        account_name: &id026
+          type: string
+        category: &id027
+          $ref: '#/components/schemas/AccountCategory'
+        direction: &id028
+          $ref: '#/components/schemas/Direction'
+        opening_debit_cents: &id029
+          type: integer
+          format: int64
+        opening_credit_cents: &id030
+          type: integer
+          format: int64
+        period_debit_cents: &id031
+          type: integer
+          format: int64
+        period_credit_cents: &id032
+          type: integer
+          format: int64
+        closing_debit_cents: &id033
+          type: integer
+          format: int64
+        closing_credit_cents: &id034
+          type: integer
+          format: int64
+      required:
+      - account_code
+      - account_name
+      - category
+      - direction
+      - opening_debit_cents
+      - opening_credit_cents
+      - period_debit_cents
+      - period_credit_cents
+      - closing_debit_cents
+      - closing_credit_cents
+    AccountBalancePage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountBalanceRow'
+        total: *id012
+        page:
+          type: integer
+          format: int64
+          minimum: 1
+        page_size:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 500
+      required:
+      - items
+      - total
+      - page
+      - page_size
+    GeneralLedgerRow:
+      type: object
+      additionalProperties: false
+      properties:
+        period: *id011
+        opening_debit_cents:
+          type: integer
+          format: int64
+        opening_credit_cents:
+          type: integer
+          format: int64
+        period_debit_cents:
+          type: integer
+          format: int64
+        period_credit_cents:
+          type: integer
+          format: int64
+        closing_debit_cents:
+          type: integer
+          format: int64
+        closing_credit_cents:
+          type: integer
+          format: int64
+      required:
+      - period
+      - opening_debit_cents
+      - opening_credit_cents
+      - period_debit_cents
+      - period_credit_cents
+      - closing_debit_cents
+      - closing_credit_cents
+    GeneralLedgerResult:
+      type: object
+      additionalProperties: false
+      properties:
+        account_code: *id010
+        account_name:
+          type: string
+        direction:
+          $ref: '#/components/schemas/Direction'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GeneralLedgerRow'
+      required:
+      - account_code
+      - account_name
+      - direction
+      - items
+    LedgerEntry:
+      type: object
+      additionalProperties: false
+      properties:
+        voucher_id:
+          type: integer
+          format: int64
+          minimum: 1
+        voucher_date:
+          type: string
+          format: date
+        period: *id011
+        voucher_word:
+          $ref: '#/components/schemas/VoucherWord'
+        voucher_no:
+          type: integer
+          format: int64
+          minimum: 1
+        line_no:
+          type: integer
+          format: int64
+          minimum: 1
+        summary:
+          type: string
+        account_code: *id010
+        account_name:
+          type: string
+        aux_item_id:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        aux_item_name:
+          type: string
+          nullable: true
+        cash_flow_code:
+          type: string
+          pattern: ^[0-9]{2}$
+          nullable: true
+        debit_cents:
+          type: integer
+          format: int64
+        credit_cents:
+          type: integer
+          format: int64
+        running_balance_cents:
+          type: integer
+          format: int64
+          description: 按科目正常方向的有符号滚动余额，仅明细账/辅助明细账返回值；序时账为 null。
+          nullable: true
+      required:
+      - voucher_id
+      - voucher_date
+      - period
+      - voucher_word
+      - voucher_no
+      - line_no
+      - summary
+      - account_code
+      - account_name
+      - aux_item_id
+      - aux_item_name
+      - cash_flow_code
+      - debit_cents
+      - credit_cents
+      - running_balance_cents
+    LedgerEntryPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LedgerEntry'
+        total: *id012
+        page:
+          type: integer
+          format: int64
+          minimum: 1
+        page_size:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 500
+      required:
+      - items
+      - total
+      - page
+      - page_size
+    DetailLedgerResult:
+      type: object
+      additionalProperties: false
+      properties:
+        account_code: *id010
+        account_name:
+          type: string
+        direction:
+          $ref: '#/components/schemas/Direction'
+        period: *id011
+        opening_balance_cents:
+          type: integer
+          format: int64
+          description: 期初余额，按科目正常方向的无符号余额。
+        opening_balance_side:
+          type: string
+          enum:
+          - DEBIT
+          - CREDIT
+        period_debit_cents:
+          type: integer
+          format: int64
+        period_credit_cents:
+          type: integer
+          format: int64
+        closing_balance_cents:
+          type: integer
+          format: int64
+          description: 期末余额，按科目正常方向的无符号余额。
+        closing_balance_side:
+          type: string
+          enum:
+          - DEBIT
+          - CREDIT
+        aux_item:
+          $ref: '#/components/schemas/AuxItem'
+          nullable: true
+        entries:
+          $ref: '#/components/schemas/LedgerEntryPage'
+      required:
+      - account_code
+      - account_name
+      - direction
+      - period
+      - opening_balance_cents
+      - opening_balance_side
+      - period_debit_cents
+      - period_credit_cents
+      - closing_balance_cents
+      - closing_balance_side
+      - aux_item
+      - entries
+    AuxBalanceRow:
+      type: object
+      additionalProperties: false
+      properties:
+        account_code: *id010
+        account_name: *id026
+        category: *id027
+        direction: *id028
+        opening_debit_cents: *id029
+        opening_credit_cents: *id030
+        period_debit_cents: *id031
+        period_credit_cents: *id032
+        closing_debit_cents: *id033
+        closing_credit_cents: *id034
+        aux_type:
+          $ref: '#/components/schemas/AuxType'
+        aux_item_id:
+          type: integer
+          format: int64
+          minimum: 1
+        aux_item_code:
+          type: string
+        aux_item_name:
+          type: string
+      required:
+      - account_code
+      - account_name
+      - category
+      - direction
+      - opening_debit_cents
+      - opening_credit_cents
+      - period_debit_cents
+      - period_credit_cents
+      - closing_debit_cents
+      - closing_credit_cents
+      - aux_type
+      - aux_item_id
+      - aux_item_code
+      - aux_item_name
+    AuxBalancePage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuxBalanceRow'
+        total: *id012
+        page:
+          type: integer
+          format: int64
+          minimum: 1
+        page_size:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 500
+      required:
+      - items
+      - total
+      - page
+      - page_size
+    BankStatement:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        account_code: *id010
+        tx_date:
+          type: string
+          format: date
+        counterparty:
+          type: string
+        summary:
+          type: string
+        amount_cents:
+          type: integer
+          format: int64
+          description: 有符号整数分；正数为流入，负数为流出。
+        linked_voucher_id:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        import_batch_id:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        created_at: *id009
+      required:
+      - id
+      - account_code
+      - tx_date
+      - counterparty
+      - summary
+      - amount_cents
+      - linked_voucher_id
+      - import_batch_id
+      - created_at
+    BankStatementPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BankStatement'
+        total: *id012
+        page:
+          type: integer
+          format: int64
+          minimum: 1
+        page_size:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 500
+      required:
+      - items
+      - total
+      - page
+      - page_size
+    BankImportResult:
+      type: object
+      additionalProperties: false
+      properties:
+        batch_id:
+          type: integer
+          format: int64
+          minimum: 1
+        file_name:
+          type: string
+        account_code: *id010
+        total_rows: *id012
+        file_sha256:
+          type: string
+      required:
+      - batch_id
+      - file_name
+      - account_code
+      - total_rows
+      - file_sha256
+    BankVoucherMapping:
+      type: object
+      additionalProperties: false
+      properties:
+        statement_id:
+          type: integer
+          format: int64
+          minimum: 1
+        counter_account_code: *id010
+        counter_aux_item_id:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        cash_flow_code:
+          type: string
+          pattern: ^[0-9]{2}$
+          nullable: true
+        summary:
+          type: string
+          maxLength: 300
+          nullable: true
+      required:
+      - statement_id
+      - counter_account_code
+    GenerateVouchersRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        actor:
+          type: string
+          minLength: 1
+          maxLength: 80
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BankVoucherMapping'
+          minItems: 1
+      required:
+      - actor
+      - items
+    GenerateVouchersResult:
+      type: object
+      additionalProperties: false
+      properties:
+        vouchers:
+          type: array
+          items:
+            $ref: '#/components/schemas/Voucher'
+      required:
+      - vouchers
+    ImportSummary:
+      type: object
+      additionalProperties: false
+      properties:
+        created: *id012
+        updated: *id012
+        skipped: *id012
+      required:
+      - created
+      - updated
+      - skipped
+    AuditLog:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        occurred_at: *id009
+        action:
+          type: string
+          example: VOUCHER_AUDIT
+        entity_type:
+          type: string
+          example: voucher
+        entity_id:
+          type: string
+          example: '42'
+        period:
+          type: string
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+          example: 2026-12
+          nullable: true
+        actor:
+          type: string
+        detail:
+          type: object
+          additionalProperties: true
+      required:
+      - id
+      - occurred_at
+      - action
+      - entity_type
+      - entity_id
+      - period
+      - actor
+      - detail
+    AuditLogPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditLog'
+        total: *id012
+        page:
+          type: integer
+          format: int64
+          minimum: 1
+        page_size:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 500
+      required:
+      - items
+      - total
+      - page
+      - page_size
+    VerifyIssue:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          example: UNBALANCED_VOUCHER
+        severity:
+          type: string
+          enum:
+          - ERROR
+          - WARNING
+        entity_type:
+          type: string
+        entity_id:
+          type: string
+        message:
+          type: string
+      required:
+      - code
+      - severity
+      - entity_type
+      - entity_id
+      - message
+    VerifyLedgerResult:
+      type: object
+      additionalProperties: false
+      properties:
+        ledger_id:
+          type: string
+          format: uuid
+        checked_at: *id009
+        ok:
+          type: boolean
+        issues:
+          type: array
+          items:
+            $ref: '#/components/schemas/VerifyIssue'
+      required:
+      - ledger_id
+      - checked_at
+      - ok
+      - issues
+  parameters:
+    LedgerId:
+      name: ledger_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: 账套 UUID。
+    AccountCodePath:
+      name: account_code
+      in: path
+      required: true
+      schema: *id010
+    VoucherId:
+      name: voucher_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    TemplateId:
+      name: template_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    AuxItemIdPath:
+      name: aux_item_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    PeriodPath:
+      name: period
+      in: path
+      required: true
+      schema: *id011
+    FileName:
+      name: file_name
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+      description: 附件存储文件名，不允许包含目录分隔符。
+    PeriodQuery:
+      name: period
+      in: query
+      required: true
+      schema: *id011
+      description: 会计期间 YYYY-MM。
+    FromPeriodQuery:
+      name: from_period
+      in: query
+      required: true
+      schema: *id011
+    ToPeriodQuery:
+      name: to_period
+      in: query
+      required: true
+      schema: *id011
+    AccountCodeQuery:
+      name: account_code
+      in: query
+      required: true
+      schema: *id010
+    OptionalAccountCodeQuery:
+      name: account_code
+      in: query
+      required: false
+      schema: *id010
+    AuxItemIdQuery:
+      name: aux_item_id
+      in: query
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    Page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+        default: 1
+      description: 从 1 开始的页码。
+    PageSize:
+      name: page_size
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+        maximum: 500
+        default: 50
+      description: 每页条数；所有可增长的大列表强制后端分页，最大 500。
+    IncludeZero:
+      name: include_zero
+      in: query
+      required: false
+      schema:
+        type: boolean
+        default: false
+      description: 是否包含期初、发生额、期末均为零的科目/辅助项。
+    ActiveOnly:
+      name: active_only
+      in: query
+      required: false
+      schema:
+        type: boolean
+        default: true
+    AuxTypeQuery:
+      name: aux_type
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/AuxType'
+    VoucherWordQuery:
+      name: voucher_word
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/VoucherWord'
+    VoucherStatusQuery:
+      name: status
+      in: query
+      required: false
+      schema:
+        $ref: '#/components/schemas/VoucherStatus'
+    KeywordQuery:
+      name: keyword
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 100
+      description: 在摘要、凭证字/号等可检索文本中模糊过滤。
+  responses:
+    ErrorResponse:
+      description: 统一错误响应
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

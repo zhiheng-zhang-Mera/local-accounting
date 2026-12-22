@@ -1,0 +1,960 @@
+{
+  "schema_version": "1.0",
+  "dataset": "report_formulas",
+  "standard": "小企业会计准则",
+  "money_unit": "cent",
+  "currency": "CNY",
+  "source_url": "https://kjs.mof.gov.cn/zhengcefabu/201111/t20111107_605525.htm",
+  "verification_url": "https://www.dongao.com/fgk/xqykjzz/20180130848148.shtml",
+  "evaluation": {
+    "contexts": {
+      "balance_sheet": {
+        "closing": "期末余额：截至报告期末的累计余额",
+        "opening": "年初余额：本会计年度期初余额，不含本年发生额"
+      },
+      "income_statement": {
+        "ytd": "本年累计金额：本会计年度期初至报告期末的发生额",
+        "mtd": "本月金额：报告月份内的发生额"
+      },
+      "cash_flow_statement": {
+        "ytd": "本年累计金额：本会计年度期初至报告期末的现金流量",
+        "mtd": "本月金额：报告月份内的现金流量"
+      }
+    },
+    "functions": {
+      "acct(code)": "取code科目及其所有末级后代在当前列上下文中的净额，按该科目direction折算为正数（资产/成本/费用借方为正，负债/权益/收入贷方为正）。资产负债表列使用closing/opening；利润表列使用ytd发生额/mtd发生额。",
+      "line(line_no)": "引用同一报表同一列中已计算的指定行次。",
+      "cf(code)": "取现金流量项目code在当前列期间内、已过账凭证的现金类分录净现金流（借-贷）；流入为正，流出为负。",
+      "cash_opening()": "取库存现金、银行存款、其他货币资金在上下文期间期初的合计余额；ytd为期初，mtd为月初。",
+      "cash_closing()": "取库存现金、银行存款、其他货币资金在上下文期间期末的合计余额；ytd为期末，mtd为月末。"
+    },
+    "grammar": "仅支持非负整数、字符串字面量、+ - * /、一元正负号、圆括号及上述函数；金额运算全程为整数分，除法仅允许整除。",
+    "cash_flow_projections": "现金类科目为1001、1002、1012及其后代。纯内部资金划转不要求现金流项目；分类项目只统计标记在现金类分录上的金额。",
+    "account_aggregation": "acct汇总科目树，而非只取该科目本身；已过账凭证是账簿与报表的唯一发生额来源。"
+  },
+  "reports": [
+    {
+      "id": "balance_sheet",
+      "title": "资产负债表",
+      "form_code": "会小企01表",
+      "columns": [
+        {
+          "key": "closing",
+          "heading": "期末余额"
+        },
+        {
+          "key": "opening",
+          "heading": "年初余额"
+        }
+      ],
+      "sections": [
+        {
+          "key": "current_assets",
+          "label": "流动资产",
+          "side": "asset"
+        },
+        {
+          "key": "non_current_assets",
+          "label": "非流动资产",
+          "side": "asset"
+        },
+        {
+          "key": "current_liabilities",
+          "label": "流动负债",
+          "side": "liability_equity"
+        },
+        {
+          "key": "non_current_liabilities",
+          "label": "非流动负债",
+          "side": "liability_equity"
+        },
+        {
+          "key": "owners_equity",
+          "label": "所有者权益（或股东权益）",
+          "side": "liability_equity"
+        }
+      ],
+      "rows": [
+        {
+          "line_no": "1",
+          "label": "货币资金",
+          "kind": "item",
+          "formula": "acct(\"1001\") + acct(\"1002\") + acct(\"1012\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "2",
+          "label": "短期投资",
+          "kind": "item",
+          "formula": "acct(\"1101\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "3",
+          "label": "应收票据",
+          "kind": "item",
+          "formula": "acct(\"1121\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "4",
+          "label": "应收账款",
+          "kind": "item",
+          "formula": "acct(\"1122\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "5",
+          "label": "预付账款",
+          "kind": "item",
+          "formula": "acct(\"1123\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "6",
+          "label": "应收股利",
+          "kind": "item",
+          "formula": "acct(\"1131\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "7",
+          "label": "应收利息",
+          "kind": "item",
+          "formula": "acct(\"1132\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "8",
+          "label": "其他应收款",
+          "kind": "item",
+          "formula": "acct(\"1221\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "9",
+          "label": "存货",
+          "kind": "item",
+          "formula": "acct(\"1401\") + acct(\"1402\") + acct(\"1403\") + acct(\"1404\") + acct(\"1405\") - acct(\"1407\") + acct(\"1408\") + acct(\"1411\") + acct(\"1421\") + acct(\"4001\") + acct(\"4101\") + acct(\"4401\") + acct(\"4403\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "10",
+          "label": "其中：原材料",
+          "kind": "memo",
+          "formula": "acct(\"1403\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "11",
+          "label": "在产品",
+          "kind": "memo",
+          "formula": "acct(\"4001\") + acct(\"4101\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "12",
+          "label": "库存商品",
+          "kind": "memo",
+          "formula": "acct(\"1405\") - acct(\"1407\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "13",
+          "label": "周转材料",
+          "kind": "memo",
+          "formula": "acct(\"1411\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "14",
+          "label": "其他流动资产",
+          "kind": "item",
+          "formula": "acct(\"1901\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "15",
+          "label": "流动资产合计",
+          "kind": "subtotal",
+          "formula": "line(\"1\") + line(\"2\") + line(\"3\") + line(\"4\") + line(\"5\") + line(\"6\") + line(\"7\") + line(\"8\") + line(\"9\") + line(\"14\")",
+          "side": "asset",
+          "section": "current_assets"
+        },
+        {
+          "line_no": "16",
+          "label": "长期债权投资",
+          "kind": "item",
+          "formula": "acct(\"1501\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "17",
+          "label": "长期股权投资",
+          "kind": "item",
+          "formula": "acct(\"1511\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "18",
+          "label": "固定资产原价",
+          "kind": "item",
+          "formula": "acct(\"1601\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "19",
+          "label": "减：累计折旧",
+          "kind": "item",
+          "formula": "acct(\"1602\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "20",
+          "label": "固定资产账面价值",
+          "kind": "subtotal",
+          "formula": "line(\"18\") - line(\"19\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "21",
+          "label": "在建工程",
+          "kind": "item",
+          "formula": "acct(\"1604\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "22",
+          "label": "工程物资",
+          "kind": "item",
+          "formula": "acct(\"1605\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "23",
+          "label": "固定资产清理",
+          "kind": "item",
+          "formula": "acct(\"1606\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "24",
+          "label": "生产性生物资产",
+          "kind": "item",
+          "formula": "acct(\"1621\") - acct(\"1622\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "25",
+          "label": "无形资产",
+          "kind": "item",
+          "formula": "acct(\"1701\") - acct(\"1702\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "26",
+          "label": "开发支出",
+          "kind": "item",
+          "formula": "acct(\"4301\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "27",
+          "label": "长期待摊费用",
+          "kind": "item",
+          "formula": "acct(\"1801\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "28",
+          "label": "其他非流动资产",
+          "kind": "item",
+          "formula": "0",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "29",
+          "label": "非流动资产合计",
+          "kind": "subtotal",
+          "formula": "line(\"16\") + line(\"17\") + line(\"20\") + line(\"21\") + line(\"22\") + line(\"23\") + line(\"24\") + line(\"25\") + line(\"26\") + line(\"27\") + line(\"28\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "30",
+          "label": "资产总计",
+          "kind": "total",
+          "formula": "line(\"15\") + line(\"29\")",
+          "side": "asset",
+          "section": "non_current_assets"
+        },
+        {
+          "line_no": "31",
+          "label": "短期借款",
+          "kind": "item",
+          "formula": "acct(\"2001\")",
+          "side": "liability_equity",
+          "section": "current_liabilities"
+        },
+        {
+          "line_no": "32",
+          "label": "应付票据",
+          "kind": "item",
+          "formula": "acct(\"2201\")",
+          "side": "liability_equity",
+          "section": "current_liabilities"
+        },
+        {
+          "line_no": "33",
+          "label": "应付账款",
+          "kind": "item",
+          "formula": "acct(\"2202\")",
+          "side": "liability_equity",
+          "section": "current_liabilities"
+        },
+        {
+          "line_no": "34",
+          "label": "预收账款",
+          "kind": "item",
+          "formula": "acct(\"2203\")",
+          "side": "liability_equity",
+          "section": "current_liabilities"
+        },
+        {
+          "line_no": "35",
+          "label": "应付职工薪酬",
+          "kind": "item",
+          "formula": "acct(\"2211\")",
+          "side": "liability_equity",
+          "section": "current_liabilities"
+        },
+        {
+          "line_no": "36",
+          "label": "应交税费",
+          "kind": "item",
+          "formula": "acct(\"2221\")",
+          "side": "liability_equity",
+          "section": "current_liabilities"
+        },
+        {
+          "line_no": "37",
+          "label": "应付利息",
+          "kind": "item",
+          "formula": "acct(\"2231\")",
+          "side": "liability_equity",
+          "section": "current_liabilities"
+        },
+        {
+          "line_no": "38",
+          "label": "应付利润",
+          "kind": "item",
+          "formula": "acct(\"2232\")",
+          "side": "liability_equity",
+          "section": "current_liabilities"
+        },
+        {
+          "line_no": "39",
+          "label": "其他应付款",
+          "kind": "item",
+          "formula": "acct(\"2241\")",
+          "side": "liability_equity",
+          "section": "current_liabilities"
+        },
+        {
+          "line_no": "40",
+          "label": "其他流动负债",
+          "kind": "item",
+          "formula": "0",
+          "side": "liability_equity",
+          "section": "current_liabilities"
+        },
+        {
+          "line_no": "41",
+          "label": "流动负债合计",
+          "kind": "subtotal",
+          "formula": "line(\"31\") + line(\"32\") + line(\"33\") + line(\"34\") + line(\"35\") + line(\"36\") + line(\"37\") + line(\"38\") + line(\"39\") + line(\"40\")",
+          "side": "liability_equity",
+          "section": "current_liabilities"
+        },
+        {
+          "line_no": "42",
+          "label": "长期借款",
+          "kind": "item",
+          "formula": "acct(\"2501\")",
+          "side": "liability_equity",
+          "section": "non_current_liabilities"
+        },
+        {
+          "line_no": "43",
+          "label": "长期应付款",
+          "kind": "item",
+          "formula": "acct(\"2701\")",
+          "side": "liability_equity",
+          "section": "non_current_liabilities"
+        },
+        {
+          "line_no": "44",
+          "label": "递延收益",
+          "kind": "item",
+          "formula": "acct(\"2401\")",
+          "side": "liability_equity",
+          "section": "non_current_liabilities"
+        },
+        {
+          "line_no": "45",
+          "label": "其他非流动负债",
+          "kind": "item",
+          "formula": "0",
+          "side": "liability_equity",
+          "section": "non_current_liabilities"
+        },
+        {
+          "line_no": "46",
+          "label": "非流动负债合计",
+          "kind": "subtotal",
+          "formula": "line(\"42\") + line(\"43\") + line(\"44\") + line(\"45\")",
+          "side": "liability_equity",
+          "section": "non_current_liabilities"
+        },
+        {
+          "line_no": "47",
+          "label": "负债合计",
+          "kind": "subtotal",
+          "formula": "line(\"41\") + line(\"46\")",
+          "side": "liability_equity",
+          "section": "non_current_liabilities"
+        },
+        {
+          "line_no": "48",
+          "label": "实收资本（或股本）",
+          "kind": "item",
+          "formula": "acct(\"3001\")",
+          "side": "liability_equity",
+          "section": "owners_equity"
+        },
+        {
+          "line_no": "49",
+          "label": "资本公积",
+          "kind": "item",
+          "formula": "acct(\"3002\")",
+          "side": "liability_equity",
+          "section": "owners_equity"
+        },
+        {
+          "line_no": "50",
+          "label": "盈余公积",
+          "kind": "item",
+          "formula": "acct(\"3101\")",
+          "side": "liability_equity",
+          "section": "owners_equity"
+        },
+        {
+          "line_no": "51",
+          "label": "未分配利润",
+          "kind": "item",
+          "formula": "acct(\"3103\") + acct(\"3104\")",
+          "side": "liability_equity",
+          "section": "owners_equity"
+        },
+        {
+          "line_no": "52",
+          "label": "所有者权益（或股东权益）合计",
+          "kind": "subtotal",
+          "formula": "line(\"48\") + line(\"49\") + line(\"50\") + line(\"51\")",
+          "side": "liability_equity",
+          "section": "owners_equity"
+        },
+        {
+          "line_no": "53",
+          "label": "负债和所有者权益（或股东权益）总计",
+          "kind": "total",
+          "formula": "line(\"47\") + line(\"52\")",
+          "side": "liability_equity",
+          "section": "owners_equity"
+        }
+      ],
+      "checks": [
+        {
+          "code": "assets_equal_liabilities_and_equity",
+          "label": "资产总计 = 负债和所有者权益总计",
+          "formula": "line(\"30\") - line(\"53\")"
+        }
+      ],
+      "notes": [
+        "行次、项目名称与勾稽关系依据会小企01表；期末余额/年初余额两列由同一公式在不同上下文中求值。",
+        "按准则编制说明，应收账款贷方余额、预收账款借方余额等应分析重分类；本版取数按总账科目净额列示，不在公式种子内拆分明细余额。",
+        "为保证完整试算平衡，存货包含生产成本、制造费用、工程施工、机械作业；开发支出包含研发支出资本化部分；其他流动资产包含待处理财产损溢。",
+        "年度中间「未分配利润」按3103本年利润与3104利润分配的合计填列；完成年末结转后3103余额转入3104。"
+      ]
+    },
+    {
+      "id": "income_statement",
+      "title": "利润表",
+      "form_code": "会小企02表",
+      "columns": [
+        {
+          "key": "ytd",
+          "heading": "本年累计金额"
+        },
+        {
+          "key": "mtd",
+          "heading": "本月金额"
+        }
+      ],
+      "sections": [],
+      "rows": [
+        {
+          "line_no": "1",
+          "label": "一、营业收入",
+          "kind": "subtotal",
+          "formula": "acct(\"5001\") + acct(\"5051\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "2",
+          "label": "减：营业成本",
+          "kind": "item",
+          "formula": "acct(\"5401\") + acct(\"5402\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "3",
+          "label": "税金及附加",
+          "kind": "item",
+          "formula": "acct(\"5403\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "4",
+          "label": "其中：消费税",
+          "kind": "memo",
+          "formula": "acct(\"540301\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "5",
+          "label": "营业税",
+          "kind": "memo",
+          "formula": "acct(\"540302\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "6",
+          "label": "城市维护建设税",
+          "kind": "memo",
+          "formula": "acct(\"540303\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "7",
+          "label": "资源税",
+          "kind": "memo",
+          "formula": "acct(\"540304\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "8",
+          "label": "土地增值税",
+          "kind": "memo",
+          "formula": "acct(\"540305\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "9",
+          "label": "城镇土地使用税、房产税、车船税、印花税",
+          "kind": "memo",
+          "formula": "acct(\"540306\") + acct(\"540307\") + acct(\"540308\") + acct(\"540309\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "10",
+          "label": "教育费附加、矿产资源补偿费、排污费",
+          "kind": "memo",
+          "formula": "acct(\"540310\") + acct(\"540311\") + acct(\"540312\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "11",
+          "label": "销售费用",
+          "kind": "item",
+          "formula": "acct(\"5601\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "12",
+          "label": "其中：商品维修费",
+          "kind": "memo",
+          "formula": "acct(\"560102\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "13",
+          "label": "广告费和业务宣传费",
+          "kind": "memo",
+          "formula": "acct(\"560103\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "14",
+          "label": "管理费用",
+          "kind": "item",
+          "formula": "acct(\"5602\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "15",
+          "label": "其中：开办费",
+          "kind": "memo",
+          "formula": "acct(\"560208\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "16",
+          "label": "业务招待费",
+          "kind": "memo",
+          "formula": "acct(\"560204\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "17",
+          "label": "研究费用",
+          "kind": "memo",
+          "formula": "acct(\"560207\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "18",
+          "label": "财务费用",
+          "kind": "item",
+          "formula": "acct(\"5603\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "19",
+          "label": "其中：利息费用（收入以“-”号填列）",
+          "kind": "memo",
+          "formula": "acct(\"560301\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "20",
+          "label": "加：投资收益（损失以“-”号填列）",
+          "kind": "item",
+          "formula": "acct(\"5111\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "21",
+          "label": "二、营业利润（亏损以“-”号填列）",
+          "kind": "subtotal",
+          "formula": "line(\"1\") - line(\"2\") - line(\"3\") - line(\"11\") - line(\"14\") - line(\"18\") + line(\"20\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "22",
+          "label": "加：营业外收入",
+          "kind": "item",
+          "formula": "acct(\"5301\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "23",
+          "label": "其中：政府补助",
+          "kind": "memo",
+          "formula": "acct(\"530101\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "24",
+          "label": "减：营业外支出",
+          "kind": "item",
+          "formula": "acct(\"5711\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "25",
+          "label": "其中：坏账损失",
+          "kind": "memo",
+          "formula": "acct(\"571101\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "26",
+          "label": "无法收回的长期债权投资损失",
+          "kind": "memo",
+          "formula": "acct(\"571102\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "27",
+          "label": "无法收回的长期股权投资损失",
+          "kind": "memo",
+          "formula": "acct(\"571103\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "28",
+          "label": "自然灾害等不可抗力因素造成的损失",
+          "kind": "memo",
+          "formula": "acct(\"571104\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "29",
+          "label": "税收滞纳金",
+          "kind": "memo",
+          "formula": "acct(\"571105\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "30",
+          "label": "三、利润总额（亏损总额以“-”号填列）",
+          "kind": "subtotal",
+          "formula": "line(\"21\") + line(\"22\") - line(\"24\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "31",
+          "label": "减：所得税费用",
+          "kind": "item",
+          "formula": "acct(\"5801\")",
+          "section": "income_statement"
+        },
+        {
+          "line_no": "32",
+          "label": "四、净利润（净亏损以“-”号填列）",
+          "kind": "total",
+          "formula": "line(\"30\") - line(\"31\")",
+          "section": "income_statement"
+        }
+      ],
+      "checks": [
+        {
+          "code": "net_profit_matches_current_year_profit",
+          "label": "净利润 = 本年利润科目发生额（完成当月结转损益后、年末结转利润分配前）",
+          "formula": "line(\"32\") - acct(\"3103\")"
+        }
+      ],
+      "notes": [
+        "行次、项目名称依据会小企02表；5403按现行名称“税金及附加”列示。",
+        "3103本年利润的核对以当月已结转损益且尚未结转至利润分配为前提；未结转期间该检查会提示差异。"
+      ]
+    },
+    {
+      "id": "cash_flow_statement",
+      "title": "现金流量表",
+      "form_code": "会小企03表",
+      "columns": [
+        {
+          "key": "ytd",
+          "heading": "本年累计金额"
+        },
+        {
+          "key": "mtd",
+          "heading": "本月金额"
+        }
+      ],
+      "sections": [],
+      "rows": [
+        {
+          "line_no": "1",
+          "label": "销售产成品、商品、提供劳务收到的现金",
+          "kind": "item",
+          "formula": "cf(\"01\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "2",
+          "label": "收到其他与经营活动有关的现金",
+          "kind": "item",
+          "formula": "cf(\"02\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "3",
+          "label": "购买原材料、商品、接受劳务支付的现金",
+          "kind": "item",
+          "formula": "-cf(\"03\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "4",
+          "label": "支付的职工薪酬",
+          "kind": "item",
+          "formula": "-cf(\"04\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "5",
+          "label": "支付的税费",
+          "kind": "item",
+          "formula": "-cf(\"05\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "6",
+          "label": "支付其他与经营活动有关的现金",
+          "kind": "item",
+          "formula": "-cf(\"06\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "7",
+          "label": "经营活动产生的现金流量净额",
+          "kind": "subtotal",
+          "formula": "line(\"1\") + line(\"2\") + line(\"3\") + line(\"4\") + line(\"5\") + line(\"6\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "8",
+          "label": "收回短期投资、长期债权投资和长期股权投资收到的现金",
+          "kind": "item",
+          "formula": "cf(\"08\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "9",
+          "label": "取得投资收益收到的现金",
+          "kind": "item",
+          "formula": "cf(\"09\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "10",
+          "label": "处置固定资产、无形资产和其他非流动资产收回的现金净额",
+          "kind": "item",
+          "formula": "cf(\"10\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "11",
+          "label": "短期投资、长期债权投资和长期股权投资支付的现金",
+          "kind": "item",
+          "formula": "-cf(\"11\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "12",
+          "label": "购建固定资产、无形资产和其他非流动资产支付的现金",
+          "kind": "item",
+          "formula": "-cf(\"12\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "13",
+          "label": "投资活动产生的现金流量净额",
+          "kind": "subtotal",
+          "formula": "line(\"8\") + line(\"9\") + line(\"10\") - line(\"11\") - line(\"12\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "14",
+          "label": "取得借款收到的现金",
+          "kind": "item",
+          "formula": "cf(\"14\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "15",
+          "label": "吸收投资者投资收到的现金",
+          "kind": "item",
+          "formula": "cf(\"15\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "16",
+          "label": "偿还借款本金支付的现金",
+          "kind": "item",
+          "formula": "-cf(\"16\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "17",
+          "label": "偿还借款利息支付的现金",
+          "kind": "item",
+          "formula": "-cf(\"17\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "18",
+          "label": "分配利润支付的现金",
+          "kind": "item",
+          "formula": "-cf(\"18\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "19",
+          "label": "筹资活动产生的现金流量净额",
+          "kind": "subtotal",
+          "formula": "line(\"14\") + line(\"15\") - line(\"16\") - line(\"17\") - line(\"18\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "20",
+          "label": "四、现金净增加额",
+          "kind": "total",
+          "formula": "line(\"7\") + line(\"13\") + line(\"19\")",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "21",
+          "label": "加：期初现金余额",
+          "kind": "item",
+          "formula": "cash_opening()",
+          "section": "cash_flow_statement"
+        },
+        {
+          "line_no": "22",
+          "label": "五、期末现金余额",
+          "kind": "total",
+          "formula": "line(\"20\") + line(\"21\")",
+          "section": "cash_flow_statement"
+        }
+      ],
+      "checks": [
+        {
+          "code": "net_increase_matches_cash",
+          "label": "现金净增加额 = 货币资金期末余额 - 期初余额",
+          "formula": "line(\"20\") - (cash_closing() - cash_opening())"
+        },
+        {
+          "code": "ending_cash_matches_balance",
+          "label": "期末现金余额 = 货币资金期末余额",
+          "formula": "line(\"22\") - cash_closing()"
+        }
+      ],
+      "notes": [
+        "行次、项目名称依据会小企03表；现金流量明细项目仅统计已过账凭证的现金类分录标签。",
+        "纯内部资金划转不产生现金净变动，不要求cash_flow_code，因此不进入任何流入/流出项目。",
+        "库存现金、银行存款、其他货币资金均属于本表货币资金口径，包含其明细科目。"
+      ]
+    }
+  ]
+}
