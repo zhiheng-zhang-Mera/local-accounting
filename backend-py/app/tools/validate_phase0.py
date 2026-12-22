@@ -21,11 +21,16 @@ EXPECTED_TABLES = {
     "vouchers",
     "voucher_lines",
     "opening_balances",
+    "monthly_opening_records",
     "voucher_templates",
     "voucher_template_lines",
     "audit_logs",
     "bank_import_batches",
     "bank_statements",
+    "customer_companies",
+    "customer_company_totals",
+    "customer_trades",
+    "customer_cash_flows",
 }
 
 

@@ -41,8 +41,8 @@ describe('App scaffold', () => {
         json: async () => ({
           status: 'ok',
           service: 'local-accounting',
-          api_version: '1.0.0',
-          schema_version: '1',
+          api_version: '1.1.0',
+          schema_version: '2',
         }),
       })),
     )

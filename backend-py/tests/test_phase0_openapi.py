@@ -44,6 +44,18 @@ REQUIRED_OPERATION_IDS = {
     "importVouchers",
     "listAuditLogs",
     "verifyLedger",
+    "getOpeningBalances",
+    "getMonthlyOpeningRecord",
+    "rebuildMonthlyOpeningRecord",
+    "listCustomerCompanies",
+    "createCustomerCompany",
+    "getCustomerCompanySummary",
+    "createCustomerTrade",
+    "updateCustomerTrade",
+    "deleteCustomerTrade",
+    "createCustomerCashFlow",
+    "updateCustomerCashFlow",
+    "deleteCustomerCashFlow",
 }
 
 
@@ -55,7 +67,7 @@ def test_openapi_is_valid_and_operation_ids_are_unique(repo: Path) -> None:
     document = load_contract(repo)
     validate(document)
     assert document["openapi"] == "3.0.3"
-    assert document["info"]["version"] == "1.0.0"
+    assert document["info"]["version"] == "1.1.0"
     assert document["servers"][0]["url"] == "http://127.0.0.1:8000"
     operation_ids = [
         operation["operationId"]
@@ -63,8 +75,8 @@ def test_openapi_is_valid_and_operation_ids_are_unique(repo: Path) -> None:
         for method, operation in path_item.items()
         if method in {"get", "post", "put", "patch", "delete"}
     ]
-    assert len(operation_ids) == len(set(operation_ids)) == 59
-    assert len(document["paths"]) == 45
+    assert len(operation_ids) == len(set(operation_ids)) == 74
+    assert len(document["paths"]) == 54
     assert all(path.startswith("/api/v1/") for path in document["paths"])
     assert REQUIRED_OPERATION_IDS <= set(operation_ids)
 
@@ -97,6 +109,9 @@ def test_all_money_fields_are_integer_cents_and_no_float_schemas(repo: Path) -> 
         "ReportRow",
         "AccountBalanceRow",
         "BankStatement",
+        "CustomerTrade",
+        "CustomerCashFlow",
+        "CustomerCompanyTotals",
     ):
         props = schemas[schema_name]["properties"]
         for field, schema in props.items():
@@ -126,3 +141,19 @@ def test_contract_freezes_state_machine_and_cash_flow_gate(repo: Path) -> None:
         "/api/v1/ledgers/{ledger_id}/bank-statements/import"
     ]["post"]["requestBody"]["content"]["multipart/form-data"]["schema"]
     assert set(bank_import["required"]) == {"file", "account_code"}
+    assert voucher_schemas["ReportCheck"]["properties"]["default_visible"]["type"] == "boolean"
+    trade = voucher_schemas["CustomerTradeCreate"]
+    assert trade["properties"]["quantity"]["type"] == "integer"
+    assert "服务端计算" in trade["description"]
+    summary_view = voucher_schemas["CustomerCompanySummaryView"]["properties"]
+    assert set(summary_view) == {
+        "company",
+        "lifetime_totals",
+        "annual_totals",
+        "monthly_totals",
+        "as_of_period",
+    }
+    monthly = document["paths"][
+        "/api/v1/ledgers/{ledger_id}/opening-balances/monthly/rebuild"
+    ]["post"]
+    assert "monthly_opening_records" in monthly["description"]

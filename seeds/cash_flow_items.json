@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "dataset": "cash_flow_items",
   "standard": "小企业会计准则",
   "form_code": "会小企03表",

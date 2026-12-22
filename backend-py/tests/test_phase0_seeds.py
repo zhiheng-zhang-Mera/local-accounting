@@ -20,8 +20,8 @@ from app.domain.accounting_engine.formulas import (
 
 def test_seed_bundle_contents_and_account_tree(seeded_db: sqlite3.Connection, repo) -> None:
     bundle = load_seed_bundle()
-    assert len(bundle.accounts) == 247
-    assert sum(account["is_leaf"] for account in bundle.accounts) == 209
+    assert len(bundle.accounts) == 250
+    assert sum(account["is_leaf"] for account in bundle.accounts) == 212
     assert {
         account["code"]: account["name"]
         for account in bundle.accounts
@@ -36,7 +36,7 @@ def test_seed_bundle_contents_and_account_tree(seeded_db: sqlite3.Connection, re
     # The schema has a recursive multi-level tree, not only flat first-level accounts.
     assert seeded_db.execute(
         "SELECT COUNT(*) FROM accounts WHERE parent_code IS NOT NULL"
-    ).fetchone()[0] == 247 - 66
+    ).fetchone()[0] == 250 - 66
     assert seeded_db.execute(
         "SELECT COUNT(*) FROM accounts WHERE LENGTH(code) >= 8"
     ).fetchone()[0] > 0
@@ -61,6 +61,15 @@ def test_seed_bundle_contents_and_account_tree(seeded_db: sqlite3.Connection, re
         "SELECT is_active FROM accounts WHERE code = '540302'"
     ).fetchone()[0] == 0
     assert seeded_db.execute(
+        "SELECT name, is_leaf FROM accounts WHERE code = '5403'"
+    ).fetchone()["name"] == "税金及附加"
+    assert seeded_db.execute(
+        "SELECT is_leaf FROM accounts WHERE code = '5403'"
+    ).fetchone()[0] == 0
+    assert seeded_db.execute(
+        "SELECT COUNT(*) FROM accounts WHERE parent_code = '5403' AND is_leaf = 1"
+    ).fetchone()[0] == 15
+    assert seeded_db.execute(
         "SELECT direction FROM accounts WHERE code = '1602'"
     ).fetchone()[0] == -1
 
@@ -74,7 +83,7 @@ def test_seed_is_idempotent_and_does_not_overwrite_runtime_edits(
     seeded_db.execute("UPDATE accounts SET name = '企业自定义现金名称' WHERE code = '1001'")
     seed_ledger(seeded_db)
     seed_ledger(seeded_db)
-    assert seeded_db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 247
+    assert seeded_db.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 250
     assert seeded_db.execute("SELECT COUNT(*) FROM cash_flow_items").fetchone()[0] == 16
     assert seeded_db.execute("SELECT name FROM accounts WHERE code = '1001'").fetchone()[0] == "企业自定义现金名称"
 
@@ -113,6 +122,17 @@ def test_formula_seed_parses_and_all_references_are_consistent() -> None:
         {"key": "opening", "heading": "年初余额"},
     ]
     assert reports["cash_flow_statement"]["rows"][-1]["line_no"] == "22"
+    assert 'debit_side("1122")' in reports["balance_sheet"]["rows"][3]["formula"]
+    assert 'credit_side("2203")' in reports["balance_sheet"]["rows"][33]["formula"]
+    hidden = reports["income_statement"]["checks"][0]
+    assert hidden["code"] == "net_profit_matches_current_year_profit"
+    assert hidden["default_visible"] is False
+    assert all(
+        check["default_visible"] is True
+        for report_id, report_obj in reports.items()
+        if report_id != "income_statement"
+        for check in report_obj["checks"]
+    )
     for report_obj in reports.values():
         for row in report_obj["rows"]:
             tree = parse_formula(row["formula"])

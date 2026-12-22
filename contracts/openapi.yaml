@@ -1,12 +1,12 @@
-# local-accounting 前后端唯一接口契约
-# Phase 0 冻结；Python 后端与 Go 后端必须 100% 对齐。
+# local-accounting 前后端唯一接口契约（v1.1，schema_version=2）
+# Phase 0 基线修订；Python 后端与 Go 后端必须 100% 对齐。
 # 由 OpenAPI 3.0.3 描述；金额字段全部为整数分（int64）。
 openapi: 3.0.3
 info:
   title: Local Accounting API
-  version: 1.0.0
+  version: 1.1.0
   description: |
-    本地版小微企业复式记账软件的唯一 API 契约。Phase 0 冻结后，Python（方案 B）与 Go（方案 D）后端均须实现同一契约，前端至 Phase 4 无需改动。所有 HTTP 服务只监听 127.0.0.1，不提供鉴权、云端或局域网入口。
+    本地版小微企业复式记账软件的唯一 API 契约。v1.1 基线（schema_version=2）在 Phase 0 原契约上纳入六项用户确认与 M10 客户公司经营台账。Python（方案 B）与 Go（方案 D）后端均须实现同一契约，前端至 Phase 4 无需改动。所有 HTTP 服务只监听 127.0.0.1，不提供鉴权、云端或局域网入口。
 
     全局约定：
     - 金额一律为整数分（int64，字段后缀 `_cents`），JSON 与 SQLite 都不出现浮点金额；前端只做整数分到元的格式化展示。
@@ -19,7 +19,10 @@ info:
     - 期间结账锁本期及之前全部期间；反结账必须从最新已结账期间逐期逆序。
     - 凭证写入/修改与审核、过账均在单事务内强制校验：至少 2 行、每行恰好一个方向大于 0、借贷总额逐分相等、科目为启用末级且辅助核算匹配。
     - 涉及 1001 库存现金、1002 银行存款、1012 其他货币资金及其后代且含非纯内部划转的凭证，必须给现金类分录指定 cash_flow_code；缺失返回 422 CASH_FLOW_REQUIRED 并列出缺失行，客户端补齐后重提，不存在跳过门禁的标志位。
-    - 本契约还冻结了报表公式的语义（见 seeds/report_formulas.json）：acct(code)、line(line_no)、cf(code)、cash_opening()、cash_closing()。资产负债表列 closing/opening，利润表与现金流量表列 ytd/mtd，三表分别对应 primary/secondary 两列。
+    - 期初余额区分年度记录与月度记录：opening_balances 按 fiscal_year 保存年度期初（1 月 1 日，可维护的唯一来源）；monthly_opening_records 保存由年度期初 + 已过账凭证重算生成的只读月度期初快照。试算平衡与维护门禁沿用原约定。
+    - 本契约冻结报表公式语义（见 seeds/report_formulas.json）：acct(code)、debit_side(code)、credit_side(code)、line(line_no)、cf(code)、cash_opening()、cash_closing()。debit_side/credit_side 按辅助项和末级科目逐项判断借贷方向余额，用于往来重分类。资产负债表列 closing/opening，利润表与现金流量表列 ytd/mtd，三表分别对应 primary/secondary 两列。
+    - 报表勾稽项返回 default_visible：净利润与本年利润核对项为 false（默认在界面隐藏，但仍计算并返回），其余为 true。
+    - M10 客户公司经营台账：客户公司与 aux_items(customer) 共用主档，额外保存档案联系信息、每笔 BUY/SELL 交易（产品、数量、单价、总额、运输费、销售成本、利润）、资金流动日志，以及每个客户跨月跨年不清零的持续总额（customer_company_totals）。金额全为整数分；数量为正整数；交易总额与利润由服务端计算；DB 触发器保证持续总额与明细同事务一致。客户台账不自动写 vouchers，也不得破坏复式账簿平衡。
     - 附件只存本地文件，数据库仅存相对路径与数量；备份 ZIP 不通过 JSON 传输。Markdown/HTML 文档由人工与静态校验维护，不使用 FastAPI 自动生成的 schema 替代本文件。
 servers:
 - url: http://127.0.0.1:8000
@@ -31,6 +34,8 @@ tags:
   description: 多账套注册、创建与恢复
 - name: Master data
   description: 科目、辅助核算、期初、期间与现金流项目
+- name: Customer ledger
+  description: 客户公司、买入/卖出交易、资金流水与持续总额
 - name: Vouchers
   description: 凭证状态机、模板、附件与结转
 - name: Reports
@@ -335,6 +340,7 @@ paths:
                 $ref: '#/components/schemas/AuxItem'
         default:
           $ref: '#/components/responses/ErrorResponse'
+      description: aux_type=customer 时由数据库触发器在同一事务内自动建立 customer_companies 档案与零值持续总额记录，随后即可在客户公司经营台账中使用。
       parameters:
       - $ref: '#/components/parameters/LedgerId'
       requestBody:
@@ -366,10 +372,284 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AuxItemUpdate'
+  /api/v1/ledgers/{ledger_id}/customer-companies:
+    get:
+      tags: &id004
+      - Customer ledger
+      summary: 分页读取客户公司及持续总额
+      operationId: listCustomerCompanies
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerCompanyPage'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 客户公司主档与 customer 辅助核算档案共用；每行附带跨月、跨年持续累计的 lifetime_totals 与欠款状态。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/KeywordQuery'
+      - name: active_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: true
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      tags: *id004
+      summary: 新建客户公司档案
+      operationId: createCustomerCompany
+      responses:
+        '201':
+          description: 已创建，持续总额为零
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerCompany'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 同一事务内创建 customer 辅助核算档案、客户公司档案与零值持续总额记录。客户编码在 customer 辅助档案内唯一。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerCompanyCreate'
+  /api/v1/ledgers/{ledger_id}/customer-companies/{customer_id}:
+    get:
+      tags: *id004
+      summary: 读取客户公司档案
+      operationId: getCustomerCompany
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerCompany'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/CustomerId'
+    patch:
+      tags: *id004
+      summary: 修改客户公司档案
+      operationId: updateCustomerCompany
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerCompany'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/CustomerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerCompanyUpdate'
+  /api/v1/ledgers/{ledger_id}/customer-companies/{customer_id}/summary:
+    get:
+      tags: *id004
+      summary: 读取客户公司全周期、年度与月度汇总
+      operationId: getCustomerCompanySummary
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerCompanySummaryView'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: lifetime_totals 取持续总额表；annual_totals 汇总指定年度；monthly_totals 汇总指定月份；欠款状态由全周期应收/应付余额派生。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/CustomerId'
+      - $ref: '#/components/parameters/FiscalYearQuery'
+      - $ref: '#/components/parameters/PeriodQuery'
+  /api/v1/ledgers/{ledger_id}/customer-companies/{customer_id}/trades:
+    get:
+      tags: *id004
+      summary: 分页读取客户公司交易明细
+      operationId: listCustomerTrades
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerTradePage'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 按 trade_date DESC, id DESC 排序；可按年度/期间过滤。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/CustomerId'
+      - $ref: '#/components/parameters/OptionalFiscalYearQuery'
+      - $ref: '#/components/parameters/OptionalPeriodQuery'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      tags: *id004
+      summary: 新增客户公司买入/卖出交易
+      operationId: createCustomerTrade
+      responses:
+        '201':
+          description: 交易已记录并更新持续总额
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerTrade'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 服务端计算 total_amount_cents=quantity×unit_price_cents、profit_cents（SELL 扣成本与运输费，BUY=0），在同一 IMMEDIATE
+        事务内落库并由触发器更新持续总额。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/CustomerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerTradeCreate'
+  /api/v1/ledgers/{ledger_id}/customer-companies/{customer_id}/trades/{trade_id}:
+    patch:
+      tags: *id004
+      summary: 修改客户公司交易记录
+      operationId: updateCustomerTrade
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerTrade'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 部分更新并重算金额/利润；触发器以旧值冲回、新值计入的方式保持持续总额一致。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/CustomerId'
+      - $ref: '#/components/parameters/TradeId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerTradeUpdate'
+    delete:
+      tags: *id004
+      summary: 删除客户公司交易记录
+      operationId: deleteCustomerTrade
+      responses:
+        '204':
+          description: 已删除并回冲持续总额；关联资金流水的 trade_id 置空
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/CustomerId'
+      - $ref: '#/components/parameters/TradeId'
+  /api/v1/ledgers/{ledger_id}/customer-companies/{customer_id}/cash-flows:
+    get:
+      tags: *id004
+      summary: 分页读取客户公司资金流水
+      operationId: listCustomerCashFlows
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerCashFlowPage'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 按 flow_date DESC, id DESC 排序；可按年度/期间过滤。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/CustomerId'
+      - $ref: '#/components/parameters/OptionalFiscalYearQuery'
+      - $ref: '#/components/parameters/OptionalPeriodQuery'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+    post:
+      tags: *id004
+      summary: 登记客户公司资金流入/流出
+      operationId: createCustomerCashFlow
+      responses:
+        '201':
+          description: 流水已记录并更新持续总额
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerCashFlow'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: IN 减少应收余额（客户付款/预收），OUT 减少应付余额（我方付款/预付）；在同一事务内由触发器更新持续总额。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/CustomerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerCashFlowCreate'
+  /api/v1/ledgers/{ledger_id}/customer-companies/{customer_id}/cash-flows/{cash_flow_id}:
+    patch:
+      tags: *id004
+      summary: 修改客户公司资金流水
+      operationId: updateCustomerCashFlow
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerCashFlow'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/CustomerId'
+      - $ref: '#/components/parameters/CashFlowId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerCashFlowUpdate'
+    delete:
+      tags: *id004
+      summary: 删除客户公司资金流水
+      operationId: deleteCustomerCashFlow
+      responses:
+        '204':
+          description: 已删除并回冲持续总额
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/CustomerId'
+      - $ref: '#/components/parameters/CashFlowId'
   /api/v1/ledgers/{ledger_id}/opening-balances:
     get:
       tags: *id002
-      summary: 读取期初余额与试算平衡
+      summary: 读取指定年度的年度期初余额与试算平衡
       operationId: getOpeningBalances
       responses:
         '200':
@@ -380,11 +660,13 @@ paths:
                 $ref: '#/components/schemas/OpeningBalanceView'
         default:
           $ref: '#/components/responses/ErrorResponse'
+      description: 年度期初即该会计年度 1 月 1 日余额，是报表年初数与月度快照的唯一来源。
       parameters:
       - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/FiscalYearQuery'
     put:
       tags: *id002
-      summary: 全量保存期初余额
+      summary: 全量保存年度期初余额
       operationId: replaceOpeningBalances
       responses:
         '200':
@@ -395,8 +677,8 @@ paths:
                 $ref: '#/components/schemas/OpeningBalanceView'
         default:
           $ref: '#/components/responses/ErrorResponse'
-      description: 只允许末级科目；有 aux_types 的科目必须按允许类型的辅助项分行。存在已过账凭证后返回 409 OPENING_LOCKED。允许临时不平衡保存，但试算不平衡时禁止审核、过账、结转及结账（422
-        OPENING_UNBALANCED）。
+      description: 按 fiscal_year 全量替换年度期初；只允许末级科目，有 aux_types 的科目必须按允许类型的辅助项分行。该年度或更晚年度已有已过账凭证时返回 409 OPENING_LOCKED。允许临时不平衡保存，但试算不平衡时禁止审核、过账、结转及结账（422
+        OPENING_UNBALANCED）。保存后引擎须重算或失效相关的月度期初快照。
       parameters:
       - $ref: '#/components/parameters/LedgerId'
       requestBody:
@@ -405,6 +687,47 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/OpeningBalancesReplace'
+  /api/v1/ledgers/{ledger_id}/opening-balances/monthly:
+    get:
+      tags: *id002
+      summary: 读取月度期初快照
+      operationId: getMonthlyOpeningRecord
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonthlyOpeningRecordView'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 只读月度期初记录；未生成时返回 404 MONTH_OPENING_NOT_FOUND。通过 rebuild 操作或期末流程生成，不能直接编辑。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      - $ref: '#/components/parameters/PeriodQuery'
+  /api/v1/ledgers/{ledger_id}/opening-balances/monthly/rebuild:
+    post:
+      tags: *id002
+      summary: 重算并落盘月度期初快照
+      operationId: rebuildMonthlyOpeningRecord
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonthlyOpeningRecordView'
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+      description: 从该年度期初余额 + 已过账凭证全量重算目标月份月初余额并 UPSERT monthly_opening_records；同一请求幂等。不得用未过账凭证。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PeriodRequest'
   /api/v1/ledgers/{ledger_id}/periods:
     get:
       tags: *id002
@@ -425,7 +748,7 @@ paths:
       - $ref: '#/components/parameters/LedgerId'
   /api/v1/ledgers/{ledger_id}/periods/{period}/close:
     post:
-      tags: &id004
+      tags: &id005
       - Vouchers
       summary: 期末结账并锁定期间
       operationId: closePeriod
@@ -444,7 +767,7 @@ paths:
       - $ref: '#/components/parameters/PeriodPath'
   /api/v1/ledgers/{ledger_id}/periods/{period}/reopen:
     post:
-      tags: *id004
+      tags: *id005
       summary: 逐期反结账
       operationId: reopenPeriod
       responses:
@@ -462,7 +785,7 @@ paths:
       - $ref: '#/components/parameters/PeriodPath'
   /api/v1/ledgers/{ledger_id}/periods/{period}/carry-forward-profit:
     post:
-      tags: *id004
+      tags: *id005
       summary: 自动生成结转损益凭证（DRAFT）
       operationId: carryForwardProfit
       responses:
@@ -504,7 +827,7 @@ paths:
       - $ref: '#/components/parameters/LedgerId'
   /api/v1/ledgers/{ledger_id}/vouchers/next-number:
     get:
-      tags: *id004
+      tags: *id005
       summary: 预览下一凭证号
       operationId: nextVoucherNumber
       responses:
@@ -523,7 +846,7 @@ paths:
       - $ref: '#/components/parameters/VoucherWordQuery'
   /api/v1/ledgers/{ledger_id}/vouchers:
     get:
-      tags: *id004
+      tags: *id005
       summary: 分页查询凭证列表
       operationId: listVouchers
       responses:
@@ -545,7 +868,7 @@ paths:
       - $ref: '#/components/parameters/Page'
       - $ref: '#/components/parameters/PageSize'
     post:
-      tags: *id004
+      tags: *id005
       summary: 新建凭证草稿
       operationId: createVoucher
       responses:
@@ -569,7 +892,7 @@ paths:
               $ref: '#/components/schemas/VoucherCreate'
   /api/v1/ledgers/{ledger_id}/vouchers/export:
     get:
-      tags: *id004
+      tags: *id005
       summary: 导出期间凭证 Excel
       operationId: exportVouchers
       responses:
@@ -591,7 +914,7 @@ paths:
       - $ref: '#/components/parameters/VoucherStatusQuery'
   /api/v1/ledgers/{ledger_id}/vouchers/import:
     post:
-      tags: *id004
+      tags: *id005
       summary: 导入凭证 Excel 为草稿
       operationId: importVouchers
       responses:
@@ -618,7 +941,7 @@ paths:
                 file: *id003
   /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}:
     get:
-      tags: *id004
+      tags: *id005
       summary: 读取凭证及分录
       operationId: getVoucher
       responses:
@@ -634,7 +957,7 @@ paths:
       - $ref: '#/components/parameters/LedgerId'
       - $ref: '#/components/parameters/VoucherId'
     put:
-      tags: *id004
+      tags: *id005
       summary: 全量修改凭证草稿
       operationId: updateVoucher
       responses:
@@ -657,7 +980,7 @@ paths:
             schema:
               $ref: '#/components/schemas/VoucherUpdate'
     delete:
-      tags: *id004
+      tags: *id005
       summary: 删除凭证草稿
       operationId: deleteVoucher
       responses:
@@ -671,7 +994,7 @@ paths:
       - $ref: '#/components/parameters/VoucherId'
   /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/audit:
     post:
-      tags: *id004
+      tags: *id005
       summary: 审核凭证 DRAFT -> AUDITED
       operationId: auditVoucher
       responses:
@@ -695,7 +1018,7 @@ paths:
               $ref: '#/components/schemas/ActorRequest'
   /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/unaudit:
     post:
-      tags: *id004
+      tags: *id005
       summary: 反审核 AUDITED -> DRAFT
       operationId: unauditVoucher
       responses:
@@ -719,7 +1042,7 @@ paths:
               $ref: '#/components/schemas/ActorRequest'
   /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/post:
     post:
-      tags: *id004
+      tags: *id005
       summary: 过账 AUDITED -> POSTED
       operationId: postVoucher
       responses:
@@ -743,7 +1066,7 @@ paths:
               $ref: '#/components/schemas/ActorRequest'
   /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/reverse:
     post:
-      tags: *id004
+      tags: *id005
       summary: 红字冲销已过账凭证
       operationId: reverseVoucher
       responses:
@@ -768,7 +1091,7 @@ paths:
               $ref: '#/components/schemas/VoucherReverseRequest'
   /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/attachments:
     get:
-      tags: *id004
+      tags: *id005
       summary: 列出凭证本地附件
       operationId: listAttachments
       responses:
@@ -784,7 +1107,7 @@ paths:
       - $ref: '#/components/parameters/LedgerId'
       - $ref: '#/components/parameters/VoucherId'
     post:
-      tags: *id004
+      tags: *id005
       summary: 上传凭证附件（图片/PDF）
       operationId: uploadAttachment
       responses:
@@ -813,7 +1136,7 @@ paths:
                 file: *id003
   /api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/attachments/{file_name}:
     get:
-      tags: *id004
+      tags: *id005
       summary: 下载或预览凭证附件
       operationId: downloadAttachment
       responses:
@@ -829,7 +1152,7 @@ paths:
       - $ref: '#/components/parameters/VoucherId'
       - $ref: '#/components/parameters/FileName'
     delete:
-      tags: *id004
+      tags: *id005
       summary: 删除凭证附件
       operationId: deleteAttachment
       responses:
@@ -844,7 +1167,7 @@ paths:
       - $ref: '#/components/parameters/FileName'
   /api/v1/ledgers/{ledger_id}/voucher-templates:
     get:
-      tags: *id004
+      tags: *id005
       summary: 读取常用凭证模板
       operationId: listVoucherTemplates
       responses:
@@ -861,7 +1184,7 @@ paths:
       parameters:
       - $ref: '#/components/parameters/LedgerId'
     post:
-      tags: *id004
+      tags: *id005
       summary: 保存常用凭证模板
       operationId: createVoucherTemplate
       responses:
@@ -884,7 +1207,7 @@ paths:
               $ref: '#/components/schemas/VoucherTemplateCreate'
   /api/v1/ledgers/{ledger_id}/voucher-templates/{template_id}:
     get:
-      tags: *id004
+      tags: *id005
       summary: 读取常用凭证模板
       operationId: getVoucherTemplate
       responses:
@@ -900,7 +1223,7 @@ paths:
       - $ref: '#/components/parameters/LedgerId'
       - $ref: '#/components/parameters/TemplateId'
     put:
-      tags: *id004
+      tags: *id005
       summary: 全量更新常用凭证模板
       operationId: updateVoucherTemplate
       responses:
@@ -922,7 +1245,7 @@ paths:
             schema:
               $ref: '#/components/schemas/VoucherTemplateUpdate'
     delete:
-      tags: *id004
+      tags: *id005
       summary: 删除常用凭证模板
       operationId: deleteVoucherTemplate
       responses:
@@ -935,7 +1258,7 @@ paths:
       - $ref: '#/components/parameters/TemplateId'
   /api/v1/ledgers/{ledger_id}/reports/balance-sheet:
     get:
-      tags: &id005
+      tags: &id006
       - Reports
       summary: 生成资产负债表
       operationId: getBalanceSheet
@@ -954,7 +1277,7 @@ paths:
       - $ref: '#/components/parameters/PeriodQuery'
   /api/v1/ledgers/{ledger_id}/reports/income-statement:
     get:
-      tags: *id005
+      tags: *id006
       summary: 生成利润表
       operationId: getIncomeStatement
       responses:
@@ -972,7 +1295,7 @@ paths:
       - $ref: '#/components/parameters/PeriodQuery'
   /api/v1/ledgers/{ledger_id}/reports/cash-flow-statement:
     get:
-      tags: *id005
+      tags: *id006
       summary: 生成现金流量表
       operationId: getCashFlowStatement
       responses:
@@ -990,7 +1313,7 @@ paths:
       - $ref: '#/components/parameters/PeriodQuery'
   /api/v1/ledgers/{ledger_id}/reports/{report_type}/export:
     get:
-      tags: *id005
+      tags: *id006
       summary: 导出三大报表 Excel
       operationId: exportReport
       responses:
@@ -1017,7 +1340,7 @@ paths:
       - $ref: '#/components/parameters/PeriodQuery'
   /api/v1/ledgers/{ledger_id}/books/account-balances:
     get:
-      tags: &id006
+      tags: &id007
       - Books
       summary: 科目余额表（后端分页）
       operationId: getAccountBalances
@@ -1039,7 +1362,7 @@ paths:
       - $ref: '#/components/parameters/PageSize'
   /api/v1/ledgers/{ledger_id}/books/general-ledger:
     get:
-      tags: *id006
+      tags: *id007
       summary: 总账（按期间汇总）
       operationId: getGeneralLedger
       responses:
@@ -1059,7 +1382,7 @@ paths:
       - $ref: '#/components/parameters/ToPeriodQuery'
   /api/v1/ledgers/{ledger_id}/books/detail-ledger:
     get:
-      tags: *id006
+      tags: *id007
       summary: 明细账（分页分录）
       operationId: getDetailLedger
       responses:
@@ -1080,7 +1403,7 @@ paths:
       - $ref: '#/components/parameters/PageSize'
   /api/v1/ledgers/{ledger_id}/books/journal:
     get:
-      tags: *id006
+      tags: *id007
       summary: 序时账（分页分录）
       operationId: getJournal
       responses:
@@ -1100,7 +1423,7 @@ paths:
       - $ref: '#/components/parameters/PageSize'
   /api/v1/ledgers/{ledger_id}/books/aux-balances:
     get:
-      tags: *id006
+      tags: *id007
       summary: 辅助核算余额表（后端分页）
       operationId: getAuxBalances
       responses:
@@ -1123,7 +1446,7 @@ paths:
       - $ref: '#/components/parameters/PageSize'
   /api/v1/ledgers/{ledger_id}/books/aux-detail:
     get:
-      tags: *id006
+      tags: *id007
       summary: 辅助核算明细账（分页分录）
       operationId: getAuxDetail
       responses:
@@ -1145,7 +1468,7 @@ paths:
       - $ref: '#/components/parameters/PageSize'
   /api/v1/ledgers/{ledger_id}/bank-statements/import:
     post:
-      tags: &id007
+      tags: &id008
       - Bank
       summary: 导入银行流水 CSV/Excel
       operationId: importBankStatements
@@ -1173,13 +1496,13 @@ paths:
               - account_code
               properties:
                 file: *id003
-                account_code: &id010
+                account_code: &id011
                   type: string
                   pattern: ^[0-9]{4,12}$
                   example: '100201'
   /api/v1/ledgers/{ledger_id}/bank-statements:
     get:
-      tags: *id007
+      tags: *id008
       summary: 分页读取银行/现金流水
       operationId: listBankStatements
       responses:
@@ -1215,7 +1538,7 @@ paths:
       - $ref: '#/components/parameters/PageSize'
   /api/v1/ledgers/{ledger_id}/bank-statements/generate-vouchers:
     post:
-      tags: *id007
+      tags: *id008
       summary: 银行流水批量生成凭证草稿
       operationId: generateVouchersFromBankStatements
       responses:
@@ -1238,7 +1561,7 @@ paths:
               $ref: '#/components/schemas/GenerateVouchersRequest'
   /api/v1/ledgers/{ledger_id}/backup:
     get:
-      tags: &id008
+      tags: &id009
       - Operations
       summary: 一键打包下载账套备份
       operationId: exportBackup
@@ -1261,7 +1584,7 @@ paths:
       - $ref: '#/components/parameters/LedgerId'
   /api/v1/ledgers/{ledger_id}/audit-logs:
     get:
-      tags: *id008
+      tags: *id009
       summary: 分页读取关键操作日志
       operationId: listAuditLogs
       responses:
@@ -1310,7 +1633,7 @@ paths:
       - $ref: '#/components/parameters/PageSize'
   /api/v1/ledgers/{ledger_id}/verify:
     post:
-      tags: *id008
+      tags: *id009
       summary: 运行全库账务一致性自检（verify-ledger）
       operationId: verifyLedger
       responses:
@@ -1367,10 +1690,10 @@ components:
           - local-accounting
         api_version:
           type: string
-          example: 1.0.0
+          example: 1.1.0
         schema_version:
           type: string
-          example: '1'
+          example: '2'
       required:
       - status
       - service
@@ -1392,10 +1715,10 @@ components:
           type: string
           maxLength: 120
           description: 企业/编制单位名称。
-        created_at: &id009
+        created_at: &id010
           type: string
           format: date-time
-        updated_at: *id009
+        updated_at: *id010
       required:
       - id
       - name
@@ -1482,7 +1805,7 @@ components:
           type: integer
           format: int64
           minimum: 1
-        code: *id010
+        code: *id011
         name:
           type: string
           minLength: 1
@@ -1507,7 +1830,7 @@ components:
           description: 该末级科目要求挂接的辅助核算类型。
         is_active:
           type: boolean
-        created_at: *id009
+        created_at: *id010
       required:
       - id
       - code
@@ -1523,7 +1846,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        code: *id010
+        code: *id011
         name:
           type: string
           minLength: 1
@@ -1629,7 +1952,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        account_code: *id010
+        account_code: *id011
         aux_item_id:
           type: integer
           format: int64
@@ -1648,7 +1971,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        account_code: *id010
+        account_code: *id011
         aux_item_id:
           type: integer
           format: int64
@@ -1686,6 +2009,12 @@ components:
       type: object
       additionalProperties: false
       properties:
+        fiscal_year:
+          type: integer
+          format: int64
+          minimum: 2000
+          maximum: 9999
+          description: 会计年度，年度期初即该年1月1日余额。
         items:
           type: array
           items:
@@ -1693,27 +2022,64 @@ components:
         summary:
           $ref: '#/components/schemas/TrialBalanceSummary'
       required:
+      - fiscal_year
       - items
       - summary
     OpeningBalancesReplace:
       type: object
       additionalProperties: false
       properties:
+        fiscal_year:
+          type: integer
+          format: int64
+          minimum: 2000
+          maximum: 9999
         items:
           type: array
           items:
             $ref: '#/components/schemas/OpeningBalanceInput'
-          description: 全量替换期初余额。空数组清空。
+          description: 全量替换该会计年度的年度期初余额。空数组清空该年度记录。
       required:
+      - fiscal_year
       - items
+    MonthlyOpeningRecordView:
+      type: object
+      additionalProperties: false
+      properties:
+        fiscal_year:
+          type: integer
+          format: int64
+          minimum: 2000
+          maximum: 9999
+        period: &id012
+          type: string
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+          example: 2026-12
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OpeningBalance'
+        summary:
+          $ref: '#/components/schemas/TrialBalanceSummary'
+        recorded_at: *id010
+      required:
+      - fiscal_year
+      - period
+      - items
+      - summary
+      - recorded_at
+    PeriodRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        period: *id012
+      required:
+      - period
     AccountingPeriod:
       type: object
       additionalProperties: false
       properties:
-        period: &id011
-          type: string
-          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
-          example: 2026-12
+        period: *id012
         is_closed:
           type: boolean
         closed_at:
@@ -1778,7 +2144,7 @@ components:
           type: string
           minLength: 1
           maxLength: 300
-        account_code: *id010
+        account_code: *id011
         aux_item_id:
           type: integer
           format: int64
@@ -1819,7 +2185,7 @@ components:
           type: string
           minLength: 1
           maxLength: 300
-        account_code: *id010
+        account_code: *id011
         aux_item_id:
           type: integer
           format: int64
@@ -1910,55 +2276,55 @@ components:
       type: object
       additionalProperties: false
       properties:
-        id: &id013
+        id: &id014
           type: integer
           format: int64
           minimum: 1
-        period: *id011
-        voucher_word: &id014
+        period: *id012
+        voucher_word: &id015
           $ref: '#/components/schemas/VoucherWord'
-        voucher_no: &id015
+        voucher_no: &id016
           type: integer
           format: int64
           minimum: 1
-        voucher_date: &id016
+        voucher_date: &id017
           type: string
           format: date
-        status: &id017
+        status: &id018
           $ref: '#/components/schemas/VoucherStatus'
-        prepared_by: &id018
+        prepared_by: &id019
           type: string
-        audited_by: &id019
+        audited_by: &id020
           type: string
           nullable: true
-        audited_at: &id020
+        audited_at: &id021
           type: string
           format: date-time
           nullable: true
-        posted_at: &id021
+        posted_at: &id022
           type: string
           format: date-time
           nullable: true
-        attachment_cnt: &id012
+        attachment_cnt: &id013
           type: integer
           format: int32
           minimum: 0
-        attachment_path: &id022
+        attachment_path: &id023
           type: string
           description: 相对于 data/ 的附件目录；无附件时为 null。
           nullable: true
-        reversal_of_id: &id023
+        reversal_of_id: &id024
           type: integer
           format: int64
           minimum: 1
           nullable: true
-        created_at: *id009
-        updated_at: *id009
-        line_count: *id012
-        debit_total_cents: &id024
+        created_at: *id010
+        updated_at: *id010
+        line_count: *id013
+        debit_total_cents: &id025
           type: integer
           format: int64
-        credit_total_cents: &id025
+        credit_total_cents: &id026
           type: integer
           format: int64
       required:
@@ -1984,24 +2350,24 @@ components:
       type: object
       additionalProperties: false
       properties:
-        id: *id013
-        period: *id011
-        voucher_word: *id014
-        voucher_no: *id015
-        voucher_date: *id016
-        status: *id017
-        prepared_by: *id018
-        audited_by: *id019
-        audited_at: *id020
-        posted_at: *id021
-        attachment_cnt: *id012
-        attachment_path: *id022
-        reversal_of_id: *id023
-        created_at: *id009
-        updated_at: *id009
-        line_count: *id012
-        debit_total_cents: *id024
-        credit_total_cents: *id025
+        id: *id014
+        period: *id012
+        voucher_word: *id015
+        voucher_no: *id016
+        voucher_date: *id017
+        status: *id018
+        prepared_by: *id019
+        audited_by: *id020
+        audited_at: *id021
+        posted_at: *id022
+        attachment_cnt: *id013
+        attachment_path: *id023
+        reversal_of_id: *id024
+        created_at: *id010
+        updated_at: *id010
+        line_count: *id013
+        debit_total_cents: *id025
+        credit_total_cents: *id026
         lines:
           type: array
           items:
@@ -2034,7 +2400,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/VoucherSummary'
-        total: *id012
+        total: *id013
         page:
           type: integer
           format: int64
@@ -2089,7 +2455,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        period: *id011
+        period: *id012
         voucher_word:
           $ref: '#/components/schemas/VoucherWord'
         voucher_no:
@@ -2157,7 +2523,7 @@ components:
           type: string
           minLength: 1
           maxLength: 300
-        account_code: *id010
+        account_code: *id011
         aux_item_id:
           type: integer
           format: int64
@@ -2201,8 +2567,8 @@ components:
           maxLength: 300
         is_active:
           type: boolean
-        created_at: *id009
-        updated_at: *id009
+        created_at: *id010
+        updated_at: *id010
         lines:
           type: array
           items:
@@ -2322,12 +2688,16 @@ components:
           type: integer
           format: int64
           description: 校验公式求值结果；应为 0。
+        default_visible:
+          type: boolean
+          description: 是否默认在界面显示；净利润与本年利润核对项为 false，仅保留返回与日志/详情能力。
       required:
       - code
       - label
       - column
       - passed
       - difference_cents
+      - default_visible
     ReportResult:
       type: object
       additionalProperties: false
@@ -2339,7 +2709,7 @@ components:
         form_code:
           type: string
           example: 会小企01表
-        period: *id011
+        period: *id012
         currency:
           type: string
           enum:
@@ -2360,7 +2730,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ReportCheck'
-        generated_at: *id009
+        generated_at: *id010
       required:
       - report
       - title
@@ -2377,29 +2747,29 @@ components:
       type: object
       additionalProperties: false
       properties:
-        account_code: *id010
-        account_name: &id026
+        account_code: *id011
+        account_name: &id027
           type: string
-        category: &id027
+        category: &id028
           $ref: '#/components/schemas/AccountCategory'
-        direction: &id028
+        direction: &id029
           $ref: '#/components/schemas/Direction'
-        opening_debit_cents: &id029
+        opening_debit_cents: &id030
           type: integer
           format: int64
-        opening_credit_cents: &id030
+        opening_credit_cents: &id031
           type: integer
           format: int64
-        period_debit_cents: &id031
+        period_debit_cents: &id032
           type: integer
           format: int64
-        period_credit_cents: &id032
+        period_credit_cents: &id033
           type: integer
           format: int64
-        closing_debit_cents: &id033
+        closing_debit_cents: &id034
           type: integer
           format: int64
-        closing_credit_cents: &id034
+        closing_credit_cents: &id035
           type: integer
           format: int64
       required:
@@ -2421,7 +2791,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AccountBalanceRow'
-        total: *id012
+        total: *id013
         page:
           type: integer
           format: int64
@@ -2440,7 +2810,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        period: *id011
+        period: *id012
         opening_debit_cents:
           type: integer
           format: int64
@@ -2471,7 +2841,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        account_code: *id010
+        account_code: *id011
         account_name:
           type: string
         direction:
@@ -2496,7 +2866,7 @@ components:
         voucher_date:
           type: string
           format: date
-        period: *id011
+        period: *id012
         voucher_word:
           $ref: '#/components/schemas/VoucherWord'
         voucher_no:
@@ -2509,7 +2879,7 @@ components:
           minimum: 1
         summary:
           type: string
-        account_code: *id010
+        account_code: *id011
         account_name:
           type: string
         aux_item_id:
@@ -2559,7 +2929,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LedgerEntry'
-        total: *id012
+        total: *id013
         page:
           type: integer
           format: int64
@@ -2578,12 +2948,12 @@ components:
       type: object
       additionalProperties: false
       properties:
-        account_code: *id010
+        account_code: *id011
         account_name:
           type: string
         direction:
           $ref: '#/components/schemas/Direction'
-        period: *id011
+        period: *id012
         opening_balance_cents:
           type: integer
           format: int64
@@ -2630,16 +3000,16 @@ components:
       type: object
       additionalProperties: false
       properties:
-        account_code: *id010
-        account_name: *id026
-        category: *id027
-        direction: *id028
-        opening_debit_cents: *id029
-        opening_credit_cents: *id030
-        period_debit_cents: *id031
-        period_credit_cents: *id032
-        closing_debit_cents: *id033
-        closing_credit_cents: *id034
+        account_code: *id011
+        account_name: *id027
+        category: *id028
+        direction: *id029
+        opening_debit_cents: *id030
+        opening_credit_cents: *id031
+        period_debit_cents: *id032
+        period_credit_cents: *id033
+        closing_debit_cents: *id034
+        closing_credit_cents: *id035
         aux_type:
           $ref: '#/components/schemas/AuxType'
         aux_item_id:
@@ -2673,7 +3043,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AuxBalanceRow'
-        total: *id012
+        total: *id013
         page:
           type: integer
           format: int64
@@ -2696,7 +3066,7 @@ components:
           type: integer
           format: int64
           minimum: 1
-        account_code: *id010
+        account_code: *id011
         tx_date:
           type: string
           format: date
@@ -2718,7 +3088,7 @@ components:
           format: int64
           minimum: 1
           nullable: true
-        created_at: *id009
+        created_at: *id010
       required:
       - id
       - account_code
@@ -2737,7 +3107,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BankStatement'
-        total: *id012
+        total: *id013
         page:
           type: integer
           format: int64
@@ -2762,8 +3132,8 @@ components:
           minimum: 1
         file_name:
           type: string
-        account_code: *id010
-        total_rows: *id012
+        account_code: *id011
+        total_rows: *id013
         file_sha256:
           type: string
       required:
@@ -2780,7 +3150,7 @@ components:
           type: integer
           format: int64
           minimum: 1
-        counter_account_code: *id010
+        counter_account_code: *id011
         counter_aux_item_id:
           type: integer
           format: int64
@@ -2827,13 +3197,657 @@ components:
       type: object
       additionalProperties: false
       properties:
-        created: *id012
-        updated: *id012
-        skipped: *id012
+        created: *id013
+        updated: *id013
+        skipped: *id013
       required:
       - created
       - updated
       - skipped
+    CustomerCompany:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 客户公司 ID，与 aux_items 中 customer 辅助核算档案共用同一主档。
+        code:
+          type: string
+          minLength: 1
+          maxLength: 40
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        contact_name:
+          type: string
+          maxLength: 80
+        phone:
+          type: string
+          maxLength: 40
+        remark:
+          type: string
+          maxLength: 500
+        is_active:
+          type: boolean
+        created_at: *id010
+        updated_at: *id010
+      required:
+      - id
+      - code
+      - name
+      - contact_name
+      - phone
+      - remark
+      - is_active
+      - created_at
+      - updated_at
+    CustomerCompanyCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 40
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        contact_name:
+          type: string
+          maxLength: 80
+          default: ''
+        phone:
+          type: string
+          maxLength: 40
+          default: ''
+        remark:
+          type: string
+          maxLength: 500
+          default: ''
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - code
+      - name
+    CustomerCompanyUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        contact_name:
+          type: string
+          maxLength: 80
+        phone:
+          type: string
+          maxLength: 40
+        remark:
+          type: string
+          maxLength: 500
+        is_active:
+          type: boolean
+      description: 至少提供一个字段；客户编码、客户公司 ID 与历史交易不可通过本接口修改。
+    CustomerDebtStatus:
+      type: string
+      enum:
+      - SETTLED
+      - CUSTOMER_OWES
+      - WE_OWE
+      - BOTH
+      description: SETTLED=无欠款；CUSTOMER_OWES=客户欠我方；WE_OWE=我方欠客户；BOTH=双向欠款。
+    CustomerCompanyTotals:
+      type: object
+      additionalProperties: false
+      properties:
+        continuous_total_cents:
+          type: integer
+          format: int64
+          description: 持续总额：跨月、跨年永不清零的累计交易总额，等于累计销售 + 累计采购。
+        total_sales_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        total_purchases_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        total_freight_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        total_cost_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        total_profit_cents:
+          type: integer
+          format: int64
+          description: 可正可负；仅 SELL 交易贡献利润。
+        total_cash_in_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        total_cash_out_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        receivable_cents:
+          type: integer
+          format: int64
+          description: 销售总额 - 资金流入合计；正数表示客户欠我方，负数表示客户预付款。
+        payable_cents:
+          type: integer
+          format: int64
+          description: 采购总额 - 资金流出合计；正数表示我方欠客户，负数表示我方预付款。
+        has_debt:
+          type: boolean
+          description: receivable_cents > 0 或 payable_cents > 0 时为 true。
+        debt_status:
+          $ref: '#/components/schemas/CustomerDebtStatus'
+      required:
+      - continuous_total_cents
+      - total_sales_cents
+      - total_purchases_cents
+      - total_freight_cents
+      - total_cost_cents
+      - total_profit_cents
+      - total_cash_in_cents
+      - total_cash_out_cents
+      - receivable_cents
+      - payable_cents
+      - has_debt
+      - debt_status
+    CustomerCompanyListItem:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        code:
+          type: string
+          minLength: 1
+          maxLength: 40
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        contact_name:
+          type: string
+          maxLength: 80
+        phone:
+          type: string
+          maxLength: 40
+        remark:
+          type: string
+          maxLength: 500
+        is_active:
+          type: boolean
+        created_at: *id010
+        updated_at: *id010
+        lifetime_totals:
+          $ref: '#/components/schemas/CustomerCompanyTotals'
+      required:
+      - id
+      - code
+      - name
+      - contact_name
+      - phone
+      - remark
+      - is_active
+      - created_at
+      - updated_at
+      - lifetime_totals
+    CustomerCompanyPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerCompanyListItem'
+        total: *id013
+        page:
+          type: integer
+          format: int64
+          minimum: 1
+        page_size:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 500
+      required:
+      - items
+      - total
+      - page
+      - page_size
+    CustomerPeriodTotals:
+      type: object
+      additionalProperties: false
+      properties:
+        scope:
+          type: string
+          enum:
+          - LIFETIME
+          - ANNUAL
+          - MONTHLY
+        fiscal_year:
+          type: integer
+          format: int64
+          minimum: 2000
+          maximum: 9999
+          nullable: true
+        period:
+          type: string
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+          example: 2026-12
+          nullable: true
+        total_trade_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 本汇总周期内 BUY + SELL 的交易总额。
+        total_sales_cents:
+          type: integer
+          format: int64
+        total_purchases_cents:
+          type: integer
+          format: int64
+        total_freight_cents:
+          type: integer
+          format: int64
+        total_cost_cents:
+          type: integer
+          format: int64
+        total_profit_cents:
+          type: integer
+          format: int64
+        total_cash_in_cents:
+          type: integer
+          format: int64
+        total_cash_out_cents:
+          type: integer
+          format: int64
+      required:
+      - scope
+      - fiscal_year
+      - period
+      - total_trade_cents
+      - total_sales_cents
+      - total_purchases_cents
+      - total_freight_cents
+      - total_cost_cents
+      - total_profit_cents
+      - total_cash_in_cents
+      - total_cash_out_cents
+    CustomerCompanySummaryView:
+      type: object
+      additionalProperties: false
+      properties:
+        company:
+          $ref: '#/components/schemas/CustomerCompany'
+        lifetime_totals:
+          $ref: '#/components/schemas/CustomerCompanyTotals'
+        annual_totals:
+          $ref: '#/components/schemas/CustomerPeriodTotals'
+        monthly_totals:
+          $ref: '#/components/schemas/CustomerPeriodTotals'
+        as_of_period: *id012
+      required:
+      - company
+      - lifetime_totals
+      - annual_totals
+      - monthly_totals
+      - as_of_period
+    CustomerTradeType:
+      type: string
+      enum:
+      - BUY
+      - SELL
+    CustomerTrade:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        customer_id:
+          type: integer
+          format: int64
+          minimum: 1
+        fiscal_year:
+          type: integer
+          format: int64
+          minimum: 2000
+          maximum: 9999
+        period: *id012
+        trade_date:
+          type: string
+          format: date
+        trade_type:
+          $ref: '#/components/schemas/CustomerTradeType'
+        product_code:
+          type: string
+        product_name:
+          type: string
+        unit:
+          type: string
+        quantity:
+          type: integer
+          format: int64
+          minimum: 1
+          description: 正整数交易数量；金额全程以整数分计算。
+        unit_price_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        total_amount_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 服务端计算：quantity × unit_price_cents。
+        freight_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        cost_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          description: SELL 的销售成本；BUY 必须为 0。
+        profit_cents:
+          type: integer
+          format: int64
+          description: SELL = total_amount_cents - cost_cents - freight_cents；BUY = 0。
+        note:
+          type: string
+          maxLength: 500
+        created_at: *id010
+        updated_at: *id010
+      required:
+      - id
+      - customer_id
+      - fiscal_year
+      - period
+      - trade_date
+      - trade_type
+      - product_code
+      - product_name
+      - unit
+      - quantity
+      - unit_price_cents
+      - total_amount_cents
+      - freight_cents
+      - cost_cents
+      - profit_cents
+      - note
+      - created_at
+      - updated_at
+    CustomerTradeCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        trade_date:
+          type: string
+          format: date
+        trade_type:
+          $ref: '#/components/schemas/CustomerTradeType'
+        product_code:
+          type: string
+          maxLength: 40
+          default: ''
+        product_name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        unit:
+          type: string
+          maxLength: 20
+          default: ''
+        quantity:
+          type: integer
+          format: int64
+          minimum: 1
+        unit_price_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        freight_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          default: 0
+        cost_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          default: 0
+        note:
+          type: string
+          maxLength: 500
+          default: ''
+      required:
+      - trade_date
+      - trade_type
+      - product_name
+      - quantity
+      - unit_price_cents
+      description: total_amount_cents 与 profit_cents 由服务端计算并落库；BUY 传入非零 cost_cents 返回 422 CUSTOMER_TRADE_INVALID。fiscal_year
+        与 period 由 trade_date 推导。
+    CustomerTradeUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        trade_date:
+          type: string
+          format: date
+        trade_type:
+          $ref: '#/components/schemas/CustomerTradeType'
+        product_code:
+          type: string
+          maxLength: 40
+        product_name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        unit:
+          type: string
+          maxLength: 20
+        quantity:
+          type: integer
+          format: int64
+          minimum: 1
+        unit_price_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        freight_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        cost_cents:
+          type: integer
+          format: int64
+          minimum: 0
+        note:
+          type: string
+          maxLength: 500
+      description: 部分更新；服务端合并当前值后重算 total_amount_cents、profit_cents 与持续总额。至少提供一个字段。
+    CustomerTradePage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerTrade'
+        total: *id013
+        page:
+          type: integer
+          format: int64
+          minimum: 1
+        page_size:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 500
+      required:
+      - items
+      - total
+      - page
+      - page_size
+    CustomerCashFlowType:
+      type: string
+      enum:
+      - PAYMENT
+      - REFUND
+      - ADJUSTMENT
+      - OTHER
+    CustomerCashFlow:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        customer_id:
+          type: integer
+          format: int64
+          minimum: 1
+        trade_id:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        fiscal_year:
+          type: integer
+          format: int64
+          minimum: 2000
+          maximum: 9999
+        period: *id012
+        flow_date:
+          type: string
+          format: date
+        direction:
+          type: string
+          enum:
+          - IN
+          - OUT
+          description: IN=客户或往来方付给我方；OUT=我方付出。
+        amount_cents:
+          type: integer
+          format: int64
+          minimum: 1
+        flow_type:
+          $ref: '#/components/schemas/CustomerCashFlowType'
+        note:
+          type: string
+          maxLength: 500
+        created_at: *id010
+      required:
+      - id
+      - customer_id
+      - trade_id
+      - fiscal_year
+      - period
+      - flow_date
+      - direction
+      - amount_cents
+      - flow_type
+      - note
+      - created_at
+    CustomerCashFlowCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        trade_id:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        flow_date:
+          type: string
+          format: date
+        direction:
+          type: string
+          enum:
+          - IN
+          - OUT
+        amount_cents:
+          type: integer
+          format: int64
+          minimum: 1
+        flow_type:
+          $ref: '#/components/schemas/CustomerCashFlowType'
+        note:
+          type: string
+          maxLength: 500
+          default: ''
+      required:
+      - flow_date
+      - direction
+      - amount_cents
+      description: 资金流水仅进入客户经营台账，不自动写入复式凭证；fiscal_year、period 由 flow_date 推导。
+    CustomerCashFlowUpdate:
+      type: object
+      additionalProperties: false
+      properties:
+        trade_id:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        flow_date:
+          type: string
+          format: date
+        direction:
+          type: string
+          enum:
+          - IN
+          - OUT
+        amount_cents:
+          type: integer
+          format: int64
+          minimum: 1
+        flow_type:
+          $ref: '#/components/schemas/CustomerCashFlowType'
+        note:
+          type: string
+          maxLength: 500
+      description: 部分更新；服务端合并后重算持续总额。至少提供一个字段。
+    CustomerCashFlowPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/CustomerCashFlow'
+        total: *id013
+        page:
+          type: integer
+          format: int64
+          minimum: 1
+        page_size:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 500
+      required:
+      - items
+      - total
+      - page
+      - page_size
     AuditLog:
       type: object
       additionalProperties: false
@@ -2842,7 +3856,7 @@ components:
           type: integer
           format: int64
           minimum: 1
-        occurred_at: *id009
+        occurred_at: *id010
         action:
           type: string
           example: VOUCHER_AUDIT
@@ -2879,7 +3893,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AuditLog'
-        total: *id012
+        total: *id013
         page:
           type: integer
           format: int64
@@ -2925,7 +3939,7 @@ components:
         ledger_id:
           type: string
           format: uuid
-        checked_at: *id009
+        checked_at: *id010
         ok:
           type: boolean
         issues:
@@ -2946,11 +3960,36 @@ components:
         type: string
         format: uuid
       description: 账套 UUID。
+    CustomerId:
+      name: customer_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      description: 客户公司 ID（与 customer 辅助核算档案相同）。
+    TradeId:
+      name: trade_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    CashFlowId:
+      name: cash_flow_id
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
     AccountCodePath:
       name: account_code
       in: path
       required: true
-      schema: *id010
+      schema: *id011
     VoucherId:
       name: voucher_id
       in: path
@@ -2979,7 +4018,7 @@ components:
       name: period
       in: path
       required: true
-      schema: *id011
+      schema: *id012
     FileName:
       name: file_name
       in: path
@@ -2993,28 +4032,54 @@ components:
       name: period
       in: query
       required: true
-      schema: *id011
+      schema: *id012
       description: 会计期间 YYYY-MM。
+    OptionalPeriodQuery:
+      name: period
+      in: query
+      required: false
+      schema: *id012
+      description: 可选期间 YYYY-MM。
+    FiscalYearQuery:
+      name: fiscal_year
+      in: query
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 2000
+        maximum: 9999
+      description: 会计年度，如 2026。
+    OptionalFiscalYearQuery:
+      name: fiscal_year
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int64
+        minimum: 2000
+        maximum: 9999
+      description: 可选会计年度，如 2026。
     FromPeriodQuery:
       name: from_period
       in: query
       required: true
-      schema: *id011
+      schema: *id012
     ToPeriodQuery:
       name: to_period
       in: query
       required: true
-      schema: *id011
+      schema: *id012
     AccountCodeQuery:
       name: account_code
       in: query
       required: true
-      schema: *id010
+      schema: *id011
     OptionalAccountCodeQuery:
       name: account_code
       in: query
       required: false
-      schema: *id010
+      schema: *id011
     AuxItemIdQuery:
       name: aux_item_id
       in: query

@@ -108,7 +108,7 @@ REPORT_ROW_COUNTS: dict[str, int] = {
     "cash_flow_statement": 22,
 }
 REPORT_FUNCTIONS: dict[str, frozenset[str]] = {
-    "balance_sheet": frozenset({"acct", "line"}),
+    "balance_sheet": frozenset({"acct", "debit_side", "credit_side", "line"}),
     "income_statement": frozenset({"acct", "line"}),
     "cash_flow_statement": frozenset({"cf", "line", "cash_opening", "cash_closing"}),
 }
@@ -317,9 +317,9 @@ def _validate_formula(
             line_no = str(call.args[0].value)
             if line_no not in selectable_lines:
                 errors.append(f"{location}: line({line_no!r}) is not a known/prior row")
-        elif call.name == "acct":
+        elif call.name in {"acct", "debit_side", "credit_side"}:
             if len(call.args) != 1 or getattr(call.args[0], "value", None) not in accounts:
-                errors.append(f"{location}: acct() references an unknown account")
+                errors.append(f"{location}: {call.name}() references an unknown account")
         elif call.name == "cf":
             if len(call.args) != 1 or str(getattr(call.args[0], "value", "")) not in flow_codes:
                 errors.append(f"{location}: cf() references an unknown cash-flow code")
@@ -417,6 +417,10 @@ def validate_report_formulas(
             seen_checks.add(str(code))
             if not isinstance(check.get("label"), str) or not check["label"].strip():
                 errors.append(f"{report_id} check {code}: label must be non-empty")
+            if not isinstance(check.get("default_visible"), bool):
+                errors.append(
+                    f"{report_id} check {code}: default_visible must be a boolean"
+                )
             errors.extend(
                 _validate_formula(
                     check.get("formula"),

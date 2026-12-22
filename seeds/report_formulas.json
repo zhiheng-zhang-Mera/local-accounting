@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "dataset": "report_formulas",
   "standard": "小企业会计准则",
   "money_unit": "cent",
@@ -23,6 +23,8 @@
     },
     "functions": {
       "acct(code)": "取code科目及其所有末级后代在当前列上下文中的净额，按该科目direction折算为正数（资产/成本/费用借方为正，负债/权益/收入贷方为正）。资产负债表列使用closing/opening；利润表列使用ytd发生额/mtd发生额。",
+      "debit_side(code)": "按辅助项及末级科目逐项判断余额方向，仅汇总code子树中借方余额，按正数返回；用于应收账款、预付账款等往来重分类。",
+      "credit_side(code)": "按辅助项及末级科目逐项判断余额方向，仅汇总code子树中贷方余额，按正数返回；用于应付账款、预收账款等往来重分类。",
       "line(line_no)": "引用同一报表同一列中已计算的指定行次。",
       "cf(code)": "取现金流量项目code在当前列期间内、已过账凭证的现金类分录净现金流（借-贷）；流入为正，流出为负。",
       "cash_opening()": "取库存现金、银行存款、其他货币资金在上下文期间期初的合计余额；ytd为期初，mtd为月初。",
@@ -103,7 +105,7 @@
           "line_no": "4",
           "label": "应收账款",
           "kind": "item",
-          "formula": "acct(\"1122\")",
+          "formula": "debit_side(\"1122\") + debit_side(\"2203\")",
           "side": "asset",
           "section": "current_assets"
         },
@@ -111,7 +113,7 @@
           "line_no": "5",
           "label": "预付账款",
           "kind": "item",
-          "formula": "acct(\"1123\")",
+          "formula": "debit_side(\"1123\") + debit_side(\"2202\")",
           "side": "asset",
           "section": "current_assets"
         },
@@ -335,7 +337,7 @@
           "line_no": "33",
           "label": "应付账款",
           "kind": "item",
-          "formula": "acct(\"2202\")",
+          "formula": "credit_side(\"2202\") + credit_side(\"1123\")",
           "side": "liability_equity",
           "section": "current_liabilities"
         },
@@ -343,7 +345,7 @@
           "line_no": "34",
           "label": "预收账款",
           "kind": "item",
-          "formula": "acct(\"2203\")",
+          "formula": "credit_side(\"2203\") + credit_side(\"1122\")",
           "side": "liability_equity",
           "section": "current_liabilities"
         },
@@ -504,12 +506,14 @@
         {
           "code": "assets_equal_liabilities_and_equity",
           "label": "资产总计 = 负债和所有者权益总计",
-          "formula": "line(\"30\") - line(\"53\")"
+          "formula": "line(\"30\") - line(\"53\")",
+          "default_visible": true
         }
       ],
       "notes": [
         "行次、项目名称与勾稽关系依据会小企01表；期末余额/年初余额两列由同一公式在不同上下文中求值。",
-        "按准则编制说明，应收账款贷方余额、预收账款借方余额等应分析重分类；本版取数按总账科目净额列示，不在公式种子内拆分明细余额。",
+        "往来项目已按准则编制说明升级：对每个辅助项及末级科目逐项判断借贷余额方向，应收账款/预收账款、预付账款/应付账款相互重分类，不再按科目净额简单列示。",
+        "一年内到期的非流动资产/非流动负债重分类未在本版展开，因当前合同与科目数据没有到期日字段；需另行确认后再建模。",
         "为保证完整试算平衡，存货包含生产成本、制造费用、工程施工、机械作业；开发支出包含研发支出资本化部分；其他流动资产包含待处理财产损溢。",
         "年度中间「未分配利润」按3103本年利润与3104利润分配的合计填列；完成年末结转后3103余额转入3104。"
       ]
@@ -597,7 +601,7 @@
           "line_no": "10",
           "label": "教育费附加、矿产资源补偿费、排污费",
           "kind": "memo",
-          "formula": "acct(\"540310\") + acct(\"540311\") + acct(\"540312\")",
+          "formula": "acct(\"540310\") + acct(\"540311\") + acct(\"540312\") + acct(\"540313\")",
           "section": "income_statement"
         },
         {
@@ -759,12 +763,14 @@
         {
           "code": "net_profit_matches_current_year_profit",
           "label": "净利润 = 本年利润科目发生额（完成当月结转损益后、年末结转利润分配前）",
-          "formula": "line(\"32\") - acct(\"3103\")"
+          "formula": "line(\"32\") - acct(\"3103\")",
+          "default_visible": false
         }
       ],
       "notes": [
-        "行次、项目名称依据会小企02表；5403按现行名称“税金及附加”列示。",
-        "3103本年利润的核对以当月已结转损益且尚未结转至利润分配为前提；未结转期间该检查会提示差异。"
+        "行次、项目名称依据会小企02表；5403按现行名称“税金及附加”列示并按税种拆分明细取数；540314环境保护税、540315其他税费计入合计行，不在原法定“其中”项中单列，540313地方教育附加并入行10。",
+        "3103本年利润的核对以当月已结转损益且尚未结转至利润分配为前提；未结转期间该检查会提示差异。",
+        "net_profit_matches_current_year_profit 带 default_visible=false：保留返回与核对结果，前端默认隐藏该检查。"
       ]
     },
     {
@@ -942,12 +948,14 @@
         {
           "code": "net_increase_matches_cash",
           "label": "现金净增加额 = 货币资金期末余额 - 期初余额",
-          "formula": "line(\"20\") - (cash_closing() - cash_opening())"
+          "formula": "line(\"20\") - (cash_closing() - cash_opening())",
+          "default_visible": true
         },
         {
           "code": "ending_cash_matches_balance",
           "label": "期末现金余额 = 货币资金期末余额",
-          "formula": "line(\"22\") - cash_closing()"
+          "formula": "line(\"22\") - cash_closing()",
+          "default_visible": true
         }
       ],
       "notes": [

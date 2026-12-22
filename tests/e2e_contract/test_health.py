@@ -12,8 +12,8 @@ def test_health_matches_frozen_contract(client: httpx.Client) -> None:
     assert response.json() == {
         "status": "ok",
         "service": "local-accounting",
-        "api_version": "1.0.0",
-        "schema_version": "1",
+        "api_version": "1.1.0",
+        "schema_version": "2",
     }
 
 

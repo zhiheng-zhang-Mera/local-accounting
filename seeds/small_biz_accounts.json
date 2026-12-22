@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "dataset": "small_biz_accounts",
   "standard": "小企业会计准则",
   "standard_reference": "财政部 财会〔2011〕17号《小企业会计准则》附录：会计科目、主要账务处理和财务报表",
@@ -9,6 +9,7 @@
     "一级科目共66个（资产类32、负债类12、所有者权益类5、成本类5、损益类12），编号与名称取自附录会计科目表。",
     "二级、三级科目为软件预置的常用明细，不是准则强制统一下发的明细编码；企业可在后续业务功能中自行增设、停用或调整。",
     "5403按现行列报名称“税金及附加”列示（原“营业税金及附加”）；540302营业税保留用于历史数据，默认停用。",
+    "5403仅作税种汇总、不得直接挂账；各税种使用末级明细科目分拆记录，新增540313地方教育附加、540314环境保护税、540315其他税费。",
     "1602、1622、1702、1407为备抵科目，direction=-1；222101下的进项、已交、转出等明细按实际发生方向设置。",
     "aux_types为需挂接的辅助核算类型；当前仅对部分往来及成本科目预置，后续可按企业实际配置。",
     "金额字段不在本文件内；所有金额在本项目中均为整数分。"
@@ -2129,6 +2130,36 @@
     {
       "code": "540312",
       "name": "排污费",
+      "parent_code": "5403",
+      "category": "PROFIT_LOSS",
+      "direction": 1,
+      "is_leaf": true,
+      "aux_types": [],
+      "is_active": true
+    },
+    {
+      "code": "540313",
+      "name": "地方教育附加",
+      "parent_code": "5403",
+      "category": "PROFIT_LOSS",
+      "direction": 1,
+      "is_leaf": true,
+      "aux_types": [],
+      "is_active": true
+    },
+    {
+      "code": "540314",
+      "name": "环境保护税",
+      "parent_code": "5403",
+      "category": "PROFIT_LOSS",
+      "direction": 1,
+      "is_leaf": true,
+      "aux_types": [],
+      "is_active": true
+    },
+    {
+      "code": "540315",
+      "name": "其他税费",
       "parent_code": "5403",
       "category": "PROFIT_LOSS",
       "direction": 1,

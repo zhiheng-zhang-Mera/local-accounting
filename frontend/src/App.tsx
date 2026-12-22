@@ -22,7 +22,7 @@ const TOTAL_CREDIT_CENTS = PROOF_LINES.reduce((sum, line) => sum + line.creditCe
 
 const STAGES = [
   { phase: 'Phase 0', title: '契约与种子', note: '已完成 · 建表、接口与准则数据冻结', state: 'done' },
-  { phase: 'Phase 1', title: '凭证与账簿', note: '待施工 · 最小记账与审核闭环', state: 'next' },
+  { phase: 'Phase 1', title: '凭证、账簿与客户台账', note: '待施工 · 最小记账闭环与精斗云式工作台', state: 'next' },
   { phase: 'Phase 2', title: '期末与报表', note: '待施工 · 结转、锁期、三大报表', state: 'later' },
   { phase: 'Phase 3', title: '出纳与运维', note: '待施工 · 流水导入、备份、自检', state: 'later' },
   { phase: 'Phase 4', title: '单文件交付', note: '待施工 · Go 后端与 Win11 单 exe', state: 'later' },
@@ -204,8 +204,8 @@ function App() {
               </div>
               <div>
                 <dt>预置科目树</dt>
-                <dd>247</dd>
-                <span>含 209 个可记账末级科目</span>
+                <dd>250</dd>
+                <span>含 212 个可记账末级科目</span>
               </div>
               <div>
                 <dt>现金流分类项目</dt>

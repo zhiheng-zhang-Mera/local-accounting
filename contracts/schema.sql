@@ -1,4 +1,4 @@
--- local-accounting authoritative SQLite schema (schema_version = 1)
+-- local-accounting authoritative SQLite schema (schema_version = 2)
 -- Shared unchanged by backend-py (SQLite) and backend-go (pure-Go SQLite).
 -- Money is always stored as INTEGER cents. Tables are STRICT to reject REAL amounts.
 -- Opening balance convention: opening_cents is signed in the account's normal
@@ -16,8 +16,10 @@ CREATE TABLE IF NOT EXISTS schema_meta (
     value      TEXT NOT NULL
 ) STRICT;
 
+INSERT INTO schema_meta (key, value) VALUES ('schema_version', '2')
+ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+
 INSERT OR IGNORE INTO schema_meta (key, value) VALUES
-    ('schema_version', '1'),
     ('currency', 'CNY'),
     ('amount_unit', 'cent'),
     ('application', 'local-accounting');
@@ -126,10 +128,25 @@ CREATE INDEX IF NOT EXISTS idx_voucher_lines_aux ON voucher_lines(aux_item_id);
 CREATE INDEX IF NOT EXISTS idx_voucher_lines_cash_flow ON voucher_lines(cash_flow_code);
 
 CREATE TABLE IF NOT EXISTS opening_balances (
+    fiscal_year   INTEGER NOT NULL CHECK (fiscal_year BETWEEN 2000 AND 9999),
     account_code  TEXT NOT NULL REFERENCES accounts(code) ON UPDATE RESTRICT ON DELETE RESTRICT,
     aux_item_id   INTEGER NOT NULL DEFAULT 0 CHECK (aux_item_id >= 0),
     opening_cents INTEGER NOT NULL,
-    PRIMARY KEY (account_code, aux_item_id)
+    updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (fiscal_year, account_code, aux_item_id)
+) STRICT;
+
+-- Read-only monthly opening snapshots. They are always recomputed from the
+-- fiscal-year opening_balances row plus POSTED vouchers before the month.
+CREATE TABLE IF NOT EXISTS monthly_opening_records (
+    period        TEXT NOT NULL CHECK (period GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'),
+    fiscal_year   INTEGER NOT NULL CHECK (fiscal_year BETWEEN 2000 AND 9999),
+    account_code  TEXT NOT NULL REFERENCES accounts(code) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    aux_item_id   INTEGER NOT NULL DEFAULT 0 CHECK (aux_item_id >= 0),
+    opening_cents INTEGER NOT NULL,
+    recorded_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (period, account_code, aux_item_id),
+    CHECK (fiscal_year = CAST(substr(period, 1, 4) AS INTEGER))
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS voucher_templates (
@@ -199,6 +216,252 @@ CREATE TABLE IF NOT EXISTS bank_statements (
 CREATE INDEX IF NOT EXISTS idx_bank_statements_account_date ON bank_statements(account_code, tx_date);
 CREATE INDEX IF NOT EXISTS idx_bank_statements_batch ON bank_statements(import_batch_id);
 CREATE INDEX IF NOT EXISTS idx_bank_statements_voucher ON bank_statements(linked_voucher_id);
+
+-- M10 customer-company trading ledger. Customer identity is shared with
+-- aux_items(aux_type='customer') so vouchers and the trading ledger use one
+-- customer master file; this table stores the extra profile fields.
+CREATE TABLE IF NOT EXISTS customer_companies (
+    aux_item_id  INTEGER NOT NULL PRIMARY KEY
+                 REFERENCES aux_items(id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    contact_name TEXT NOT NULL DEFAULT '',
+    phone        TEXT NOT NULL DEFAULT '',
+    remark       TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+) STRICT;
+
+-- One persistent lifetime record per customer company. It never resets at a
+-- month or fiscal-year boundary. Triggers below keep it exactly equal to the
+-- sum of customer_trades and customer_cash_flows in the same transaction.
+CREATE TABLE IF NOT EXISTS customer_company_totals (
+    customer_id           INTEGER NOT NULL PRIMARY KEY
+                          REFERENCES customer_companies(aux_item_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    continuous_total_cents INTEGER NOT NULL DEFAULT 0 CHECK (continuous_total_cents >= 0),
+    total_sales_cents     INTEGER NOT NULL DEFAULT 0 CHECK (total_sales_cents >= 0),
+    total_purchases_cents INTEGER NOT NULL DEFAULT 0 CHECK (total_purchases_cents >= 0),
+    total_freight_cents   INTEGER NOT NULL DEFAULT 0 CHECK (total_freight_cents >= 0),
+    total_cost_cents      INTEGER NOT NULL DEFAULT 0 CHECK (total_cost_cents >= 0),
+    total_profit_cents    INTEGER NOT NULL DEFAULT 0,
+    total_cash_in_cents   INTEGER NOT NULL DEFAULT 0 CHECK (total_cash_in_cents >= 0),
+    total_cash_out_cents  INTEGER NOT NULL DEFAULT 0 CHECK (total_cash_out_cents >= 0),
+    receivable_cents      INTEGER NOT NULL DEFAULT 0,
+    payable_cents         INTEGER NOT NULL DEFAULT 0,
+    updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    CHECK (continuous_total_cents = total_sales_cents + total_purchases_cents),
+    CHECK (receivable_cents = total_sales_cents - total_cash_in_cents),
+    CHECK (payable_cents = total_purchases_cents - total_cash_out_cents)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS customer_trades (
+    id                INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    customer_id       INTEGER NOT NULL REFERENCES customer_companies(aux_item_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    fiscal_year       INTEGER NOT NULL CHECK (fiscal_year BETWEEN 2000 AND 9999),
+    period            TEXT NOT NULL CHECK (period GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'),
+    trade_date        TEXT NOT NULL CHECK (trade_date GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'),
+    trade_type        TEXT NOT NULL CHECK (trade_type IN ('BUY', 'SELL')),
+    product_code      TEXT NOT NULL DEFAULT '',
+    product_name      TEXT NOT NULL CHECK (length(trim(product_name)) > 0),
+    unit              TEXT NOT NULL DEFAULT '',
+    quantity          INTEGER NOT NULL CHECK (quantity > 0),
+    unit_price_cents  INTEGER NOT NULL CHECK (unit_price_cents >= 0),
+    total_amount_cents INTEGER NOT NULL CHECK (total_amount_cents = quantity * unit_price_cents),
+    freight_cents     INTEGER NOT NULL DEFAULT 0 CHECK (freight_cents >= 0),
+    cost_cents        INTEGER NOT NULL DEFAULT 0 CHECK (cost_cents >= 0),
+    profit_cents      INTEGER NOT NULL CHECK (
+                          profit_cents = CASE
+                              WHEN trade_type = 'SELL' THEN total_amount_cents - cost_cents - freight_cents
+                              ELSE 0
+                          END
+                      ),
+    note              TEXT NOT NULL DEFAULT '',
+    created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    CHECK (period = substr(trade_date, 1, 7)),
+    CHECK (fiscal_year = CAST(substr(trade_date, 1, 4) AS INTEGER)),
+    CHECK (trade_type = 'SELL' OR cost_cents = 0)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_customer_trades_customer_date
+    ON customer_trades(customer_id, trade_date, id);
+CREATE INDEX IF NOT EXISTS idx_customer_trades_period
+    ON customer_trades(period, customer_id);
+
+CREATE TABLE IF NOT EXISTS customer_cash_flows (
+    id           INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    customer_id  INTEGER NOT NULL REFERENCES customer_companies(aux_item_id) ON UPDATE RESTRICT ON DELETE RESTRICT,
+    trade_id     INTEGER REFERENCES customer_trades(id) ON UPDATE RESTRICT ON DELETE SET NULL,
+    fiscal_year  INTEGER NOT NULL CHECK (fiscal_year BETWEEN 2000 AND 9999),
+    period       TEXT NOT NULL CHECK (period GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]'),
+    flow_date    TEXT NOT NULL CHECK (flow_date GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'),
+    direction    TEXT NOT NULL CHECK (direction IN ('IN', 'OUT')),
+    amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+    flow_type    TEXT NOT NULL DEFAULT 'PAYMENT'
+                 CHECK (flow_type IN ('PAYMENT', 'REFUND', 'ADJUSTMENT', 'OTHER')),
+    note         TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    CHECK (period = substr(flow_date, 1, 7)),
+    CHECK (fiscal_year = CAST(substr(flow_date, 1, 4) AS INTEGER))
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_customer_cash_flows_customer_date
+    ON customer_cash_flows(customer_id, flow_date, id);
+CREATE INDEX IF NOT EXISTS idx_customer_cash_flows_period
+    ON customer_cash_flows(period, customer_id);
+CREATE INDEX IF NOT EXISTS idx_customer_cash_flows_trade
+    ON customer_cash_flows(trade_id);
+
+-- Every customer auxiliary archive automatically gets a company profile and a
+-- zero-valued lifetime totals row.
+CREATE TRIGGER IF NOT EXISTS trg_aux_items_customer_company
+AFTER INSERT ON aux_items
+WHEN NEW.aux_type = 'customer'
+BEGIN
+    INSERT INTO customer_companies (aux_item_id) VALUES (NEW.id);
+    INSERT INTO customer_company_totals (customer_id) VALUES (NEW.id);
+END;
+
+-- Lifetime totals: trade inserts add, deletes subtract, updates move deltas.
+CREATE TRIGGER IF NOT EXISTS trg_customer_trades_totals_ai
+AFTER INSERT ON customer_trades
+BEGIN
+    UPDATE customer_company_totals
+    SET continuous_total_cents = continuous_total_cents + NEW.total_amount_cents,
+        total_sales_cents = total_sales_cents
+            + CASE WHEN NEW.trade_type = 'SELL' THEN NEW.total_amount_cents ELSE 0 END,
+        total_purchases_cents = total_purchases_cents
+            + CASE WHEN NEW.trade_type = 'BUY' THEN NEW.total_amount_cents ELSE 0 END,
+        total_freight_cents = total_freight_cents + NEW.freight_cents,
+        total_cost_cents = total_cost_cents
+            + CASE WHEN NEW.trade_type = 'SELL' THEN NEW.cost_cents ELSE 0 END,
+        total_profit_cents = total_profit_cents + NEW.profit_cents,
+        receivable_cents = receivable_cents
+            + CASE WHEN NEW.trade_type = 'SELL' THEN NEW.total_amount_cents ELSE 0 END,
+        payable_cents = payable_cents
+            + CASE WHEN NEW.trade_type = 'BUY' THEN NEW.total_amount_cents ELSE 0 END,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE customer_id = NEW.customer_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_customer_trades_totals_ad
+AFTER DELETE ON customer_trades
+BEGIN
+    UPDATE customer_company_totals
+    SET continuous_total_cents = continuous_total_cents - OLD.total_amount_cents,
+        total_sales_cents = total_sales_cents
+            - CASE WHEN OLD.trade_type = 'SELL' THEN OLD.total_amount_cents ELSE 0 END,
+        total_purchases_cents = total_purchases_cents
+            - CASE WHEN OLD.trade_type = 'BUY' THEN OLD.total_amount_cents ELSE 0 END,
+        total_freight_cents = total_freight_cents - OLD.freight_cents,
+        total_cost_cents = total_cost_cents
+            - CASE WHEN OLD.trade_type = 'SELL' THEN OLD.cost_cents ELSE 0 END,
+        total_profit_cents = total_profit_cents - OLD.profit_cents,
+        receivable_cents = receivable_cents
+            - CASE WHEN OLD.trade_type = 'SELL' THEN OLD.total_amount_cents ELSE 0 END,
+        payable_cents = payable_cents
+            - CASE WHEN OLD.trade_type = 'BUY' THEN OLD.total_amount_cents ELSE 0 END,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE customer_id = OLD.customer_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_customer_trades_totals_au
+AFTER UPDATE ON customer_trades
+BEGIN
+    UPDATE customer_company_totals
+    SET continuous_total_cents = continuous_total_cents - OLD.total_amount_cents,
+        total_sales_cents = total_sales_cents
+            - CASE WHEN OLD.trade_type = 'SELL' THEN OLD.total_amount_cents ELSE 0 END,
+        total_purchases_cents = total_purchases_cents
+            - CASE WHEN OLD.trade_type = 'BUY' THEN OLD.total_amount_cents ELSE 0 END,
+        total_freight_cents = total_freight_cents - OLD.freight_cents,
+        total_cost_cents = total_cost_cents
+            - CASE WHEN OLD.trade_type = 'SELL' THEN OLD.cost_cents ELSE 0 END,
+        total_profit_cents = total_profit_cents - OLD.profit_cents,
+        receivable_cents = receivable_cents
+            - CASE WHEN OLD.trade_type = 'SELL' THEN OLD.total_amount_cents ELSE 0 END,
+        payable_cents = payable_cents
+            - CASE WHEN OLD.trade_type = 'BUY' THEN OLD.total_amount_cents ELSE 0 END,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE customer_id = OLD.customer_id;
+
+    UPDATE customer_company_totals
+    SET continuous_total_cents = continuous_total_cents + NEW.total_amount_cents,
+        total_sales_cents = total_sales_cents
+            + CASE WHEN NEW.trade_type = 'SELL' THEN NEW.total_amount_cents ELSE 0 END,
+        total_purchases_cents = total_purchases_cents
+            + CASE WHEN NEW.trade_type = 'BUY' THEN NEW.total_amount_cents ELSE 0 END,
+        total_freight_cents = total_freight_cents + NEW.freight_cents,
+        total_cost_cents = total_cost_cents
+            + CASE WHEN NEW.trade_type = 'SELL' THEN NEW.cost_cents ELSE 0 END,
+        total_profit_cents = total_profit_cents + NEW.profit_cents,
+        receivable_cents = receivable_cents
+            + CASE WHEN NEW.trade_type = 'SELL' THEN NEW.total_amount_cents ELSE 0 END,
+        payable_cents = payable_cents
+            + CASE WHEN NEW.trade_type = 'BUY' THEN NEW.total_amount_cents ELSE 0 END,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE customer_id = NEW.customer_id;
+END;
+
+-- Lifetime totals: customer receipts (IN) reduce receivable; payments (OUT)
+-- reduce payable. Overpayments naturally leave a negative balance.
+CREATE TRIGGER IF NOT EXISTS trg_customer_cash_flows_totals_ai
+AFTER INSERT ON customer_cash_flows
+BEGIN
+    UPDATE customer_company_totals
+    SET total_cash_in_cents = total_cash_in_cents
+            + CASE WHEN NEW.direction = 'IN' THEN NEW.amount_cents ELSE 0 END,
+        total_cash_out_cents = total_cash_out_cents
+            + CASE WHEN NEW.direction = 'OUT' THEN NEW.amount_cents ELSE 0 END,
+        receivable_cents = receivable_cents
+            - CASE WHEN NEW.direction = 'IN' THEN NEW.amount_cents ELSE 0 END,
+        payable_cents = payable_cents
+            - CASE WHEN NEW.direction = 'OUT' THEN NEW.amount_cents ELSE 0 END,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE customer_id = NEW.customer_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_customer_cash_flows_totals_ad
+AFTER DELETE ON customer_cash_flows
+BEGIN
+    UPDATE customer_company_totals
+    SET total_cash_in_cents = total_cash_in_cents
+            - CASE WHEN OLD.direction = 'IN' THEN OLD.amount_cents ELSE 0 END,
+        total_cash_out_cents = total_cash_out_cents
+            - CASE WHEN OLD.direction = 'OUT' THEN OLD.amount_cents ELSE 0 END,
+        receivable_cents = receivable_cents
+            + CASE WHEN OLD.direction = 'IN' THEN OLD.amount_cents ELSE 0 END,
+        payable_cents = payable_cents
+            + CASE WHEN OLD.direction = 'OUT' THEN OLD.amount_cents ELSE 0 END,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE customer_id = OLD.customer_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_customer_cash_flows_totals_au
+AFTER UPDATE ON customer_cash_flows
+BEGIN
+    UPDATE customer_company_totals
+    SET total_cash_in_cents = total_cash_in_cents
+            - CASE WHEN OLD.direction = 'IN' THEN OLD.amount_cents ELSE 0 END,
+        total_cash_out_cents = total_cash_out_cents
+            - CASE WHEN OLD.direction = 'OUT' THEN OLD.amount_cents ELSE 0 END,
+        receivable_cents = receivable_cents
+            + CASE WHEN OLD.direction = 'IN' THEN OLD.amount_cents ELSE 0 END,
+        payable_cents = payable_cents
+            + CASE WHEN OLD.direction = 'OUT' THEN OLD.amount_cents ELSE 0 END,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE customer_id = OLD.customer_id;
+
+    UPDATE customer_company_totals
+    SET total_cash_in_cents = total_cash_in_cents
+            + CASE WHEN NEW.direction = 'IN' THEN NEW.amount_cents ELSE 0 END,
+        total_cash_out_cents = total_cash_out_cents
+            + CASE WHEN NEW.direction = 'OUT' THEN NEW.amount_cents ELSE 0 END,
+        receivable_cents = receivable_cents
+            - CASE WHEN NEW.direction = 'IN' THEN NEW.amount_cents ELSE 0 END,
+        payable_cents = payable_cents
+            - CASE WHEN NEW.direction = 'OUT' THEN NEW.amount_cents ELSE 0 END,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE customer_id = NEW.customer_id;
+END;
 
 -- A voucher starts as DRAFT and can only enter a period that is not locked.
 CREATE TRIGGER IF NOT EXISTS trg_vouchers_insert_guard

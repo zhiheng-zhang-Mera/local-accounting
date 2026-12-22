@@ -14,8 +14,8 @@ def test_health_contract_smoke() -> None:
     assert response.json() == {
         "status": "ok",
         "service": "local-accounting",
-        "api_version": "1.0.0",
-        "schema_version": "1",
+        "api_version": "1.1.0",
+        "schema_version": "2",
     }
 
 
