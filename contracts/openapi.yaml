@@ -1170,6 +1170,7 @@ paths:
               type: object
               required:
               - file
+              - account_code
               properties:
                 file: *id003
                 account_code: &id010
@@ -1736,7 +1737,13 @@ components:
           format: date
           description: 结转凭证日期；缺省使用该期间最后一天。
         voucher_word:
-          $ref: '#/components/schemas/VoucherWord'
+          type: string
+          enum:
+          - 记
+          - 收
+          - 付
+          - 转
+          default: 记
       required:
       - actor
     CashFlowItem:
@@ -1847,7 +1854,13 @@ components:
           type: string
           format: date
         voucher_word:
-          $ref: '#/components/schemas/VoucherWord'
+          type: string
+          enum:
+          - 记
+          - 收
+          - 付
+          - 转
+          default: 记
         voucher_no:
           type: integer
           format: int64
@@ -2059,11 +2072,17 @@ components:
           format: date
           description: 红字冲销凭证日期，缺省与原凭证相同；原期间已结账时须指定当前开放期间日期。
         voucher_word:
-          $ref: '#/components/schemas/VoucherWord'
+          type: string
+          enum:
+          - 记
+          - 收
+          - 付
+          - 转
+          description: 红字冲销凭证字；缺省沿用原凭证字。
         summary:
           type: string
           maxLength: 300
-          description: 覆盖冲销凭证的摘要前缀/全文，缺省自动生成。
+          description: 覆盖冲销凭证的摘要前缀/全文，缺省按原摘要自动生成红字冲销摘要。
       required:
       - actor
     NextVoucherNumber:

@@ -113,6 +113,7 @@ def test_contract_freezes_state_machine_and_cash_flow_gate(repo: Path) -> None:
     voucher_schemas = document["components"]["schemas"]
     assert voucher_schemas["VoucherStatus"]["enum"] == ["DRAFT", "AUDITED", "POSTED"]
     assert voucher_schemas["VoucherCreate"]["properties"]["lines"]["minItems"] == 2
+    assert voucher_schemas["VoucherCreate"]["properties"]["voucher_word"]["default"] == "记"
     post = document["paths"]["/api/v1/ledgers/{ledger_id}/vouchers/{voucher_id}/post"]["post"]
     assert "仅 AUDITED 允许过账" in post["description"]
     assert "POSTED 后不可修改、删除或反审核" in post["description"]
@@ -121,3 +122,7 @@ def test_contract_freezes_state_machine_and_cash_flow_gate(repo: Path) -> None:
     assert "单" in create["description"] and "事务" in create["description"]
     close = document["paths"]["/api/v1/ledgers/{ledger_id}/periods/{period}/close"]["post"]
     assert "该期及之前所有期间" in close["description"]
+    bank_import = document["paths"][
+        "/api/v1/ledgers/{ledger_id}/bank-statements/import"
+    ]["post"]["requestBody"]["content"]["multipart/form-data"]["schema"]
+    assert set(bank_import["required"]) == {"file", "account_code"}
