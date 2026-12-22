@@ -1,0 +1,12 @@
+{
+  "package_version": "1.1.0",
+  "package_name": "衡账快速安装包",
+  "python_version": "3.14.3",
+  "python_abi_version": "3.14",
+  "python_series": "314",
+  "architectures": ["win_amd64", "win_arm64"],
+  "minimum_windows_build": 17763,
+  "minimum_free_disk_mb": 180,
+  "low_memory_below_mb": 8192,
+  "low_memory_below_cores": 3
+}

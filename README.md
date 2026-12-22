@@ -38,6 +38,31 @@
 
 种子来源：财政部[《关于印发〈小企业会计准则〉的通知》（财会〔2011〕17号）](https://kjs.mof.gov.cn/zhengcefabu/201111/t20111107_605525.htm)；科目表、报表行次与文字另对照[公开附录全文](https://www.dongao.com/fgk/xqykjzz/20180130848148.shtml)逐项核对。一级科目 66 个由自动化校验强制比对；税金明细已拆到税种末级科目。
 
+## 快速安装包（Windows，免配置 Python）
+
+项目根目录当前生成 `衡账-快速安装包-v1.1.0.zip`（约 30 MB）及同名 `.sha256` 校验文件；安装包是生成物，不提交 Git，可用仓库内脚本重新构建。
+
+1. 将 ZIP 完整解压到普通文件夹。
+2. 双击 `快速安装.cmd`。安装器不需要管理员权限、不写注册表、运行时不需要联网；默认安装到 `%LOCALAPPDATA%\HengZhang\app`，并创建“衡账”桌面/开始菜单快捷方式后自动启动。
+3. 浏览器打开 `http://127.0.0.1:8000/`（端口被占用时自动换用空闲回环端口），以启动窗口显示的地址为准。关闭服务窗口即退出。
+
+硬件适配由 `installer/install.ps1` 与 `installer/start.ps1` 自动完成：
+
+- **处理器架构**：内置 Python 3.14.3 的 `win_amd64` 与 `win_arm64` 两套原生运行时和匹配依赖，自动选择；不支持 32 位 Windows。
+- **系统版本**：64 位 Windows 10 1809（17763）及以上；目标平台为 Windows 11。
+- **内存与 CPU**：物理内存低于 8 GB 或逻辑核心少于 3 个时自动启用低内存模式；后端固定单进程，在低内存模式下降并发上限、缩短长连接保持并关闭访问日志（`ACCOUNTING_LOW_MEMORY=1`）。
+- **磁盘**：安装前检查目标盘可用空间，至少约 180 MB；安装只复制当前架构的运行时以节省空间，更新时保留 `data` 目录。
+- **端口与图形**：自动避开被占用的 8000 端口；页面为纯静态资源，不依赖 GPU 或 CDN。
+- **便携运行**：不安装也可直接双击包内 `启动衡账.cmd`，使用包内运行时直接启动。
+
+`installer/assets/使用说明.txt`（包内名称 `使用说明.txt`）给出完整中文安装与卸载说明。当前安装包内容仍为 Phase 0 v1.1 基线：可查看中文说明页和本机健康检查，凭证、账簿、报表及客户公司经营台账业务功能尚未实现。
+
+重新构建安装包（开发机需要 Node.js/npm；首次构建需要网络下载官方嵌入式 Python 与目标架构依赖，之后可复用缓存）：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\installer\build-package.ps1
+```
+
 ## 本地运行
 
 环境：Python ≥ 3.11（本次在 Python 3.14.3 / SQLite 3.50.4 验证）；Node.js ≥ 20.19（本次在 Node 24.14.0 验证）。
@@ -66,7 +91,7 @@ npm run dev
 ## Phase 0 验收命令
 
 ```powershell
-# 1) 后端单测、DDL 幂等/约束、客户持续总额触发器、种子树/公式、OpenAPI 静态校验（21 项）
+# 1) 后端单测、DDL 幂等/约束、客户持续总额触发器、种子树/公式、OpenAPI 及静态托管校验（23 项）
 cd backend-py
 ..\.venv\Scripts\python.exe -m pytest
 
@@ -95,6 +120,7 @@ local-accounting/
 ├── backend-py/app/{api,db,domain/accounting_engine,tools}
 ├── backend-go/                 # Phase 4 占位
 ├── frontend/src/
+├── installer/                  # 快速安装包构建与安装/启动脚本
 ├── tests/e2e_contract/
 └── data/                       # 运行时生成，.gitignore 忽略
 ```

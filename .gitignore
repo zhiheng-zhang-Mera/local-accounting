@@ -40,3 +40,7 @@ tmp/
 /backend-go/local-accounting.exe
 /backend-go/*.exe
 *.test
+
+# Generated quick-install packages (rebuild with installer/build-package.ps1)
+/衡账-快速安装包-*.zip
+/衡账-快速安装包-*.zip.sha256

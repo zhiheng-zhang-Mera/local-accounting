@@ -1,0 +1,7 @@
+# Runtime-only dependencies for the portable Windows package.
+# Build and test this list against Python 3.14 for win_amd64 and win_arm64.
+fastapi==0.168.4
+uvicorn==0.58.0
+pydantic==2.14.4
+openpyxl==3.1.5
+python-multipart==0.0.37
