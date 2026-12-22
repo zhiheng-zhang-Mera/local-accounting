@@ -21,11 +21,11 @@ const TOTAL_DEBIT_CENTS = PROOF_LINES.reduce((sum, line) => sum + line.debitCent
 const TOTAL_CREDIT_CENTS = PROOF_LINES.reduce((sum, line) => sum + line.creditCents, 0)
 
 const STAGES = [
-  { phase: 'Phase 0', title: '契约与种子', note: '已完成 · 建表、接口与准则数据冻结', state: 'done' },
-  { phase: 'Phase 1', title: '凭证、账簿与客户台账', note: '待施工 · 最小记账闭环与精斗云式工作台', state: 'next' },
-  { phase: 'Phase 2', title: '期末与报表', note: '待施工 · 结转、锁期、三大报表', state: 'later' },
-  { phase: 'Phase 3', title: '出纳与运维', note: '待施工 · 流水导入、备份、自检', state: 'later' },
-  { phase: 'Phase 4', title: '单文件交付', note: '待施工 · Go 后端与 Win11 单 exe', state: 'later' },
+  { phase: '第零阶段', title: '契约与种子', note: '已完成 · 建表、接口与准则数据冻结', state: 'done' },
+  { phase: '第一阶段', title: '凭证、账簿与客户台账', note: '待施工 · 最小记账闭环与精斗云式工作台', state: 'next' },
+  { phase: '第二阶段', title: '期末与报表', note: '待施工 · 结转、锁期、三大报表', state: 'later' },
+  { phase: '第三阶段', title: '出纳与运维', note: '待施工 · 流水导入、备份、自检', state: 'later' },
+  { phase: '第四阶段', title: '单文件交付', note: '待施工 · 本地单文件程序，双击即可使用', state: 'later' },
 ] as const
 
 function useServiceState(): ServiceState {
@@ -38,7 +38,7 @@ function useServiceState(): ServiceState {
     fetch('/api/v1/health', { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
-          throw new Error(`health status ${response.status}`)
+          throw new Error(`服务状态检查失败：${response.status}`)
         }
         const payload: unknown = await response.json()
         const ready =
@@ -113,7 +113,7 @@ function App() {
             <nav className="top-nav" aria-label="页面导航">
               <a href="#proof">试算示例</a>
               <a href="#foundation">施工底稿</a>
-              <span className="phase-chip">阶段 0 / 契约冻结</span>
+              <span className="phase-chip">第零阶段 · 契约冻结</span>
             </nav>
           </header>
 
@@ -196,7 +196,7 @@ function App() {
               </div>
             </section>
 
-            <dl className="figures" aria-label="Phase 0 已冻结的数据">
+            <dl className="figures" aria-label="第零阶段已冻结的数据">
               <div>
                 <dt>准则一级科目</dt>
                 <dd>66</dd>
@@ -228,12 +228,12 @@ function App() {
                   刻进合同里。
                 </h2>
                 <p>
-                  Phase 0 不做业务界面，先把数据表、接口和《小企业会计准则》的取数规则固定下来。
-                  下一步的凭证、账簿和报表，都必须从这份契约里长出来。
+                  第零阶段不做业务界面，先把数据表、接口和《小企业会计准则》的取数规则固定下来。
+                  下一步的凭证、账簿、客户公司经营台账和报表，都必须从这份契约里长出来。
                 </p>
                 <div className="status-row">
                   <ServiceBadge state={serviceState} />
-                  <span className="build-label">界面脚手架 · 等待 Phase 1 业务功能</span>
+                  <span className="build-label">界面框架 · 等待第一阶段业务功能</span>
                 </div>
               </div>
 

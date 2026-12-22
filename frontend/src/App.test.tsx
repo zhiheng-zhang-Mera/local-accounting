@@ -21,7 +21,7 @@ describe('App scaffold', () => {
     vi.unstubAllGlobals()
   })
 
-  it('renders the Phase 0 ledger shell and the balanced proof', () => {
+  it('renders the Chinese ledger shell and the balanced proof', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
     render(<App />)
 
@@ -29,7 +29,11 @@ describe('App scaffold', () => {
     expect(screen.getByRole('heading', { name: '试算平衡' })).toBeInTheDocument()
     expect(screen.getByRole('table', { name: /试算平衡示例/ })).toBeInTheDocument()
     expect(screen.getByText('借贷差额')).toBeInTheDocument()
-    expect(screen.getByText('阶段 0 / 契约冻结')).toBeInTheDocument()
+    expect(screen.getByText('第零阶段 · 契约冻结')).toBeInTheDocument()
+    expect(screen.getByText('第一阶段')).toBeInTheDocument()
+    expect(screen.getByText('第四阶段')).toBeInTheDocument()
+    expect(screen.queryByText(/Phase|Win11|\bexe\b/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Phase/)).not.toBeInTheDocument()
     expect(screen.getByText('已验收')).toBeInTheDocument()
   })
 
