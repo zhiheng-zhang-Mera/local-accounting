@@ -1,5 +1,7 @@
 # 衡账 · 本地小微企业复式记账软件（纯净 Go 单文件版）
 
+> 面向使用者的操作手册见 **[使用说明书.md](</D:/Proj-accounting/使用说明书.md>)**：按“想做什么 → 点哪里 → 输入什么”编写，覆盖建账、期初、凭证、报表、结账、客户台账、银行流水、导入导出、备份恢复和自动退出。
+
 **v3.0.0** 将业务后端从 Python 完整迁移到纯 Go：单个 `hengzhang.exe` 内嵌全部前端、schema、科目/现金流/报表种子，使用纯 Go SQLite 与 excelize；**运行时不需要 Python、Node.js、Go，不需要联网，也不依赖 CGO**。
 
 项目根目录 `D:\Proj-accounting` 与验收副本 `D:\test-proj-accounting` 保持同一 `main` 提交。原 `backend-py/` 仅作为历史契约参照与对照测试保留，**不进入安装包、不参与成品运行**。
@@ -70,7 +72,7 @@ cd D:\Proj-accounting
 .\installer\build-package.ps1 -SkipFrontendBuild
 ```
 
-产物 [衡账-快速安装包-v3.0.0.zip](</D:/Proj-accounting/衡账-快速安装包-v3.0.0.zip>) 约 6.7 MB，解压约 16.5 MB，包含 10 个文件：`hengzhang.exe`、启动入口、安装脚本、使用说明、包清单与文档；**没有 Python 运行时、没有 runtime 目录、没有 frontend/backend 源码目录**。
+产物 [衡账-快速安装包-v3.0.0.zip](</D:/Proj-accounting/衡账-快速安装包-v3.0.0.zip>) 约 6.73 MB，解压约 16.49 MB，包含 11 个文件：`hengzhang.exe`、启动入口、安装脚本、`使用说明书.md`、包清单与文档；**没有 Python 运行时、没有 runtime 目录、没有 frontend/backend 源码目录**。
 
 - `build-package.ps1` 编译 `backend-go/server`（先同步 schema/seeds/frontend/dist 到内嵌目录），把唯一 exe 放入安装包。
 - `installer/install.ps1` 只复制纯 Go 程序、启动入口和文档，写 `install.json`（`runtime=pure-go`、`python_runtime_required=false`），创建“衡账”快捷方式。

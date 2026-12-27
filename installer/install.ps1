@@ -141,7 +141,7 @@ try {
 
     Write-Host '正在复制纯 Go 单文件程序与启动入口……'
     $copyItems = @(
-        'README.md', 'AGENT_WORKBOOK.txt', '使用说明.txt', '启动衡账.cmd', 'hengzhang.exe'
+        'README.md', 'AGENT_WORKBOOK.txt', '使用说明书.md', '使用说明.txt', '启动衡账.cmd', 'hengzhang.exe'
     )
     foreach ($name in $copyItems) {
         $source = Join-Path $packageRoot $name

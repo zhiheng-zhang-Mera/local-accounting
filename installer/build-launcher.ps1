@@ -49,6 +49,12 @@ if (Test-Path -LiteralPath $embeddedFrontend) {
     Remove-Item -LiteralPath $embeddedFrontend -Recurse -Force
 }
 Copy-Item -LiteralPath $frontendDist -Destination $embeddedFrontend -Recurse -Force
+# Keep the embedded copy deterministic across Windows CRLF / Unix LF builds.
+$embeddedHtml = Join-Path $embeddedFrontend 'index.html'
+if (Test-Path -LiteralPath $embeddedHtml) {
+    $htmlText = [System.IO.File]::ReadAllText($embeddedHtml).Replace("`r`n", "`n").Replace("`r", "`n")
+    [System.IO.File]::WriteAllText($embeddedHtml, $htmlText, (New-Object System.Text.UTF8Encoding($false)))
+}
 
 $outDir = Split-Path -Parent $OutputPath
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
