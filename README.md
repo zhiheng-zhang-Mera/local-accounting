@@ -1,8 +1,18 @@
 # 衡账 · 本地小微企业复式记账软件
 
-`D:\test-proj-accounting` 是本项目的独立测试验收副本。当前已从 Phase 0 契约基线推进到**可实际使用的小微企业核心财务记账工作台**（不含报税功能）。
+本项目已从 Phase 0 契约基线推进到**可实际使用的小微企业核心财务记账工作台**（不含报税功能）。仓库另保留 `D:\test-proj-accounting` 作为独立测试验收副本，两份代码保持同一 `main` 提交。
 
 软件采用本地优先架构：只监听 `127.0.0.1`，一账套一 SQLite 文件（WAL），金额全部以整数「分」计算和存储，不依赖云端或外部服务。
+
+## Go 原生启动器与根目录入口
+
+- 项目根目录已提供 [启动衡账.cmd](</D:/Proj-accounting/启动衡账.cmd>)，双击即可运行当前项目（Windows）。
+- 启动器由 Go 编译为 `backend-go/bin/hengzhang.exe`（源码 `backend-go/launcher/main.go`，仅使用 Go 标准库，无模块下载依赖），负责查找项目根目录、选择项目 `.venv` 或安装包内置 Python、选择回环端口、读取 `install.json` 的低内存配置、拉起记账服务并打开默认浏览器。
+- 若启动器文件不存在，根目录 `.cmd` 会先调用 `installer/build-launcher.ps1` 自动查找 Go 工具链并编译；本机已安装 Go 1.27.5 到 `%LOCALAPPDATA%\Programs\Go`，并写入用户 PATH。
+- 也可直接调用：`backend-go\bin\hengzhang.exe --root . --no-browser --port 18090`。
+- 快速安装包 v2.0.0 由 `installer/build-package.ps1` 先编译 Go 启动器，再把 `hengzhang.exe` 放入安装包根目录；`installer/install.ps1` 会复制该程序、创建快捷方式和启动配置 `install.json`，安装后的“启动衡账.cmd”优先执行 `hengzhang.exe`，无需目标机器另外安装 Go 或联网。
+
+> 说明：Go 当前用于原生启动器与安装包入口；业务 API 与完整会计逻辑仍由 Python 后端提供。真正的 Go 后端平移（无 Python 运行时的单 exe）仍是后续阶段。
 
 ## 已实现与验收的功能
 
@@ -72,10 +82,10 @@
 
 ## 本地运行
 
-环境：Windows 10/11，Python ≥ 3.11（本次验收为 Python 3.14.3 / SQLite 3.50.4），Node.js 仅前端开发构建需要。
+环境：Windows 10/11，Python ≥ 3.11（本次验收为 Python 3.14.3 / SQLite 3.50.4），Node.js 仅前端开发构建需要；构建 Go 启动器另需 Go ≥ 1.23（本机已安装 1.27.5）。
 
 ```powershell
-cd D:\test-proj-accounting
+cd <项目根目录>
 
 # 首次准备（本验收副本已安装好 .venv 与前端依赖，可跳过）
 python -m venv .venv
@@ -84,16 +94,16 @@ cd frontend
 npm ci
 npm run build
 
-# 启动软件：后端会直接托管 frontend/dist 中文工作台
-cd ..\backend-py
-..\.venv\Scripts\python.exe -m app
+# 构建 Go 启动器并用根目录启动器运行（推荐）
+.\installer\build-launcher.ps1
+.\启动衡账.cmd
 ```
 
-浏览器打开 <http://127.0.0.1:8000/>。
+启动器会打开 <http://127.0.0.1:8000/>（被占用时自动选择空闲回环端口）。若只调试 Python 后端，也可以 `cd backend-py; ..\.venv\Scripts\python.exe -m app`。
 
 若做前端开发，可在 `frontend/` 执行 `npm run dev`（`http://127.0.0.1:5173`，`/api` 自动代理到 8000）；前端热更新不能替代生产构建，交付时以 `frontend/dist` 为准。
 
-数据默认存放于 `D:\test-proj-accounting\data`（已被 `.gitignore` 忽略）：
+数据默认存放于 `<项目根目录>\data`（已被 `.gitignore` 忽略）：
 
 ```text
 data/
@@ -107,7 +117,7 @@ data/
 
 ```powershell
 # 1) 后端单元与流程测试（当前 29 项）
-cd D:\test-proj-accounting\backend-py
+cd backend-py
 ..\.venv\Scripts\python.exe -m pytest
 
 # 2) Phase 0 契约/种子/建表幂等门禁（schema_version=3）
@@ -125,7 +135,7 @@ cd ..\tests\e2e_contract
 
 当前黑盒 HTTP 契约共 3 项：健康探针、未知 API 路径 JSON 404、真实 HTTP 现销凭证到三表勾稽与全库自检。
 
-### 本次已完成的两级验收
+### 完整验收覆盖
 
 1. **自动化后端流程测试** `tests/test_accounting_workflow.py`
    - 建账、期初试算平衡 → 销售凭证 → 收款 → 成本结转 → 审核/过账门禁 → 账簿三表 → 结转损益 → 结账锁期/反结账 → 红字冲销 → 报表导出 → ZIP 备份 → 全库自检；
@@ -138,7 +148,22 @@ cd ..\tests\e2e_contract
    - 在期末处理页生成结转损益凭证，回到凭证管理审核/过账，再完成期末结账；
    - 页面全程中文，服务只监听 `127.0.0.1`。
 
-验收脚本临时位于 `.tmp/visual-tools/acceptance-ui.mjs`（被 Git 忽略，不随仓库分发）。
+验收脚本临时位于 `.tmp/visual-tools/acceptance-ui.mjs`（被 Git 忽略，不随仓库分发）。Go 启动器用以下方式单独验收：
+
+```powershell
+.\installer\build-launcher.ps1
+.\backend-go\bin\hengzhang.exe --root . --no-browser --port 18090
+# 另开终端：Invoke-RestMethod http://127.0.0.1:18090/api/v1/health
+```
+
+### 快速安装包 v2.0.0
+
+```powershell
+cd <项目根目录>
+.\installer\build-package.ps1 -ReuseRuntimes
+```
+
+产物：`衡账-快速安装包-v2.0.0.zip` 与同名 `.sha256`。安装包包含 `hengzhang.exe`、x64/ARM64 内置 Python 运行时、完整后端、`frontend/dist`、种子、契约和使用说明；解压后双击“快速安装.cmd”即可。安装脚本会检测架构/内存/磁盘，复制 Go 启动器并创建“衡账”快捷方式。详细安装与硬件适配说明见安装包内 `使用说明.txt`。
 
 ## 关键业务口径
 
@@ -153,20 +178,23 @@ cd ..\tests\e2e_contract
 ## 已冻结的契约与种子
 
 - `contracts/schema.sql`：schema_version=3，18 张表 + 16 个触发器；本次为凭证增加 `source` 字段以区分手工、银行导入、损益结转与红冲来源。
-- `contracts/openapi.yaml`：OpenAPI 3.0.3，54 个路径、74 个操作、87 个 schema。
+- `contracts/openapi.yaml`：OpenAPI 3.0.3，56 个路径、76 个操作、87 个 schema；新增批量 CSV 导出路径。
 - `seeds/small_biz_accounts.json`：250 个科目（66 个准则一级科目）。
 - `seeds/cash_flow_items.json`：16 个现金流分类项目。
 - `seeds/report_formulas.json`：107 行三表公式与勾稽检查，新增 `pnl_profit()` 年度中间利润勾稽函数。
 
 ## 尚未覆盖的增强项
 
-- Phase 4 的 Go 单 exe 平移版本；`backend-go/` 仍为占位，当前本机未安装 Go 工具链。
+- **Phase 4 的完整 Go 后端平移**尚未完成：Go 工具链已安装，当前 `backend-go` 已提供无第三方依赖的 Go 原生启动器；记账业务 API 仍由 Python 提供，安装包仍需内置 Python 运行时，并非“无 Python 的纯 Go 单 exe”。
 - 银行流水导入与 Excel 批量导入导出当前为单个文件/单个期间操作，不包含多文件队列或后台异步任务。
 
 ## 目录
 
 ```text
-test-proj-accounting/
+项目根目录/
+├── 启动衡账.cmd                根目录一键启动（Go 启动器优先）
+├── backend-go/launcher/main.go Go 原生启动器 + build-launcher.ps1
+├── backend-go/bin/hengzhang.exe 本地编译产物（.gitignore 忽略）
 ├── backend-py/app/
 │   ├── api/                    schemas、routes、deps、errors
 │   ├── db/                     SQLite 连接、权威 DDL 应用、种子装载
@@ -174,9 +202,9 @@ test-proj-accounting/
 │   ├── services/               凭证、账簿、报表、结转、客户、运维服务
 │   └── tools/validate_phase0.py
 ├── frontend/src/
-│   ├── pages/                 工作台、凭证、账簿、报表、期末、客户、基础资料、数据安全
+│   ├── pages/                 工作台、凭证、账簿、报表、期末、客户、出纳、基础资料、数据安全
 │   ├── api.ts、App.tsx、styles.css
-├── contracts/、seeds/
+├── contracts/、seeds/、installer/
 ├── tests/e2e_contract/
 └── data/                       运行数据，.gitignore 忽略
 ```

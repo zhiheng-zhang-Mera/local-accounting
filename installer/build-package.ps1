@@ -65,6 +65,13 @@ $requirementsPath = Join-Path $installerDir 'requirements-runtime.txt'
 $runtimeCache = Join-Path $CacheDir 'runtime'
 $hostArchitecture = Resolve-BuildArchitecture
 
+Write-Host '正在编译 Go 原生启动器……'
+$launcherPath = Join-Path (Join-Path (Join-Path $repo 'backend-go') 'bin') 'hengzhang.exe'
+& (Join-Path $installerDir 'build-launcher.ps1') -OutputPath $launcherPath
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $launcherPath)) {
+    throw 'Go 原生启动器编译失败，无法生成安装包。'
+}
+
 foreach ($architecture in $config.architectures) {
     $slug = if ($architecture -eq 'win_amd64') { 'amd64' } else { 'arm64' }
     $runtimeArchDir = Join-Path $runtimeCache $architecture
@@ -159,6 +166,7 @@ Copy-Item -LiteralPath (Join-Path (Join-Path $installerDir 'assets') '使用说�
 foreach ($launcher in Get-ChildItem -LiteralPath (Join-Path $installerDir 'launchers') -File) {
     Copy-Item -LiteralPath $launcher.FullName -Destination $stageDir -Force
 }
+Copy-Item -LiteralPath $launcherPath -Destination (Join-Path $stageDir 'hengzhang.exe') -Force
 Copy-Item -LiteralPath (Join-Path (Join-Path $installerDir 'assets') '使用说明.txt') -Destination $stageDir -Force
 
 $runtimeStage = Join-Path $stageDir 'runtime'
@@ -176,13 +184,15 @@ $manifest = [ordered]@{
     name = [string]$config.package_name
     version = $version
     api_version = '1.1.0'
-    schema_version = '2'
+    schema_version = '3'
+    launcher_version = [string]$config.launcher_version
+    launcher = 'hengzhang.exe'
     python_version = [string]$config.python_version
     architectures = @($config.architectures)
     file_count = $files.Count + 1
     uncompressed_bytes = $totalBytes
     built_at = (Get-Date).ToString('o')
-    features = @('中文说明页', '本机健康检查', '第零/一点一阶段契约基线')
+    features = @('多账套复式记账', '凭证审核过账红冲', '三大财务报表与 Excel 导出', '客户公司经营台账', '出纳流水导入', 'CSV 批量导出', '备份恢复与自检', 'Go 原生启动器')
 }
 $manifestPath = Join-Path $stageDir 'package-manifest.json'
 [System.IO.File]::WriteAllText(

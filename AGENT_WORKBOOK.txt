@@ -216,4 +216,29 @@ local-accounting/
    批量 CSV（ZIP，13 个数据集）下载的浏览器验收。
 5. 已补全：批量导出 CSV（整账套 ZIP + 单数据集）、银行流水 CSV/XLSX 导入及批量生成草稿、
    科目/凭证 Excel 批量导入导出、备份 ZIP 一键恢复、凭证模板/附件前端入口。
-6. Phase 4 的 Go 单 exe 平移仍为后续阶段（当前机器未安装 Go 工具链）；不包含报税。
+6. Phase 4 的 Go 单 exe 平移仍为后续阶段（当时机器未安装 Go；第九节已补装 Go 并接入原生启动器）；不包含报税。
+
+九、v2.0.0 竣工验收与 Go 启动器接入（2026-12-27，D:\Proj-accounting）
+------------------------------------------------------------------------
+1. 已将主项目快进到 76577c1（与 D:\test-proj-accounting 同一提交），并安装
+   Go 1.27.5 windows/amd64 到 %LOCALAPPDATA%\Programs\Go，校验官方 SHA-256
+   d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847，已加入用户 PATH。
+2. 新增 Go 原生启动器 backend-go/launcher/main.go（仅标准库）：自动查找项目根目录、
+   选择 .venv 或安装包 runtime/win_amd64 内置 Python、回环端口（8000 占用自动空闲）、
+   读取 install.json 低内存模式、拉起服务并打开浏览器。产物 backend-go/bin/hengzhang.exe
+   约 3.37 MB。根目录新增“启动衡账.cmd”（缺失时自动用 build-launcher.ps1 编译）。
+3. 安装包安装脚本已接入 Go 启动器：build-package.ps1 先编译并在包根目录放入
+   hengzhang.exe；install.ps1 复制该程序并写 install.json 的 launcher/launcher_version；
+   快捷方式指向启动衡账.cmd，后者优先运行 hengzhang.exe，缺失才回退 start.ps1。
+   包版本升至 2.0.0；schema_version=3，api_version=1.1.0。
+4. 重新生成 D:\Proj-accounting\衡账-快速安装包-v2.0.0.zip（31.2 MB，解压约 73.2 MB，
+   1562 文件，SHA-256 E5ABED1769576F4F33D0CF5E7BB3B8BE1E3AEEAA300B61ADA139BA5EEF769CBB）；
+   在同一隔离目录完成安装、启动、体检，确认使用安装内 Python 运行时与低内存配置。
+5. 主项目复核通过：后端 pytest 29 项、前端测试 4 项、黑盒 HTTP 契约 3 项、Phase 0 门禁；
+   通过 Go 启动器后完整浏览器验收 UI_ACCEPTANCE_PASS、NEW_FEATURE_UI_ACCEPTANCE_PASS、
+   EXTRA_UI_ACCEPTANCE_PASS（模板保存/套用、附件上传删除、Excel 导出按钮、多账套切换）。
+6. 结论：本地小微企业的核心账务功能已闭环，满足日常建账、录入、审核记账、查账、报表、
+   结转结账、客户经营台账、银行流水、批量导入导出、备份恢复与自检；不含报税。
+   尚未完成：真正的纯 Go 业务后端平移（当前 Go 仅启动器，业务 API 仍由内置 Python 提供）；
+   安装包仍内置 Python 运行时；低内存模式下 Python 工作集约 83 MB，未达到 <50 MB 的
+   Phase 4 指标。其他非核心增强：工资、固定资产、库存、发票/税务、多用户权限、多币种。

@@ -39,6 +39,7 @@ tmp/
 # Build outputs
 /backend-go/local-accounting.exe
 /backend-go/*.exe
+/backend-go/bin/
 *.test
 
 # Generated quick-install packages (rebuild with installer/build-package.ps1)

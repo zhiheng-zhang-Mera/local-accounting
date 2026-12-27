@@ -148,7 +148,7 @@ try {
     Write-Host '正在复制程序与内置运行时……'
     $copyItems = @(
         'backend-py', 'contracts', 'seeds', 'frontend', 'installer',
-        'README.md', 'AGENT_WORKBOOK.txt', '使用说明.txt', '启动衡账.cmd'
+        'README.md', 'AGENT_WORKBOOK.txt', '使用说明.txt', '启动衡账.cmd', 'hengzhang.exe'
     )
     foreach ($name in $copyItems) {
         $source = Join-Path $packageRoot $name
@@ -171,9 +171,11 @@ try {
         package = '衡账'
         version = [string]$config.package_version
         api_version = '1.1.0'
-        schema_version = '2'
+        schema_version = '3'
         architecture = $architecture
         python_version = [string]$config.python_version
+        launcher = 'hengzhang.exe'
+        launcher_version = [string]$config.launcher_version
         low_memory = $isLowMemory
         total_memory_mb = $hardware.RamMb
         logical_cores = $hardware.Cores
