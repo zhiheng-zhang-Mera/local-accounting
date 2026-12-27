@@ -23,24 +23,48 @@ if (-not $goExe) {
     if (Test-Path -LiteralPath $candidate) { $goExe = $candidate }
 }
 if (-not $goExe) {
-    throw '未找到 Go 工具链。请先安装 Go 1.23 或更高版本，并确保 go.exe 在 PATH 中。'
+    throw '未找到 Go 工具链。请安装 Go 1.26 或更高版本，并确保 go.exe 在 PATH 中。'
 }
 
-$launcherDir = Join-Path (Join-Path $repo 'backend-go') 'launcher'
-if (-not (Test-Path -LiteralPath (Join-Path $launcherDir 'main.go'))) {
-    throw '缺少 Go 启动器源码 backend-go/launcher/main.go。'
+$serverDir = Join-Path (Join-Path $repo 'backend-go') 'server'
+if (-not (Test-Path -LiteralPath (Join-Path $serverDir 'main.go'))) {
+    throw '缺少纯 Go 服务源码 backend-go/server/main.go。'
 }
+$frontendDist = Join-Path (Join-Path $repo 'frontend') 'dist'
+if (-not (Test-Path -LiteralPath (Join-Path $frontendDist 'index.html'))) {
+    throw '缺少 frontend/dist/index.html；请先执行 npm run build。'
+}
+
+# Single-exe purity: embed the authoritative schema, seeds and built frontend.
+$embedded = Join-Path $serverDir 'embedded'
+$embeddedContracts = Join-Path $embedded 'contracts'
+$embeddedSeeds = Join-Path $embedded 'seeds'
+$embeddedFrontend = Join-Path (Join-Path $embedded 'frontend') 'dist'
+foreach ($dir in @($embeddedContracts, $embeddedSeeds, (Split-Path -Parent $embeddedFrontend))) {
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+}
+Copy-Item -LiteralPath (Join-Path (Join-Path $repo 'contracts') 'schema.sql') -Destination (Join-Path $embeddedContracts 'schema.sql') -Force
+Copy-Item -Path (Join-Path (Join-Path $repo 'seeds') '*') -Destination $embeddedSeeds -Force
+if (Test-Path -LiteralPath $embeddedFrontend) {
+    Remove-Item -LiteralPath $embeddedFrontend -Recurse -Force
+}
+Copy-Item -LiteralPath $frontendDist -Destination $embeddedFrontend -Recurse -Force
+
 $outDir = Split-Path -Parent $OutputPath
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-
-Push-Location (Join-Path $repo 'backend-go')
+$oldGoProxy = $env:GOPROXY
 try {
-    & $goExe build -trimpath -ldflags '-s -w' -o $OutputPath '.\launcher'
-    if ($LASTEXITCODE -ne 0) { throw 'Go 启动器编译失败。' }
+    Push-Location (Join-Path $repo 'backend-go')
+    try {
+        & $goExe build -trimpath -ldflags '-s -w' -o $OutputPath '.\server'
+        if ($LASTEXITCODE -ne 0) { throw '纯 Go 单文件程序编译失败。' }
+    } finally {
+        Pop-Location
+    }
 } finally {
-    Pop-Location
+    $env:GOPROXY = $oldGoProxy
 }
 if (-not (Test-Path -LiteralPath $OutputPath)) {
-    throw 'Go 启动器输出文件不存在。'
+    throw 'Go 单文件程序输出文件不存在。'
 }
-Write-Host "Go 启动器已编译：$OutputPath（$([Math]::Round((Get-Item -LiteralPath $OutputPath).Length / 1MB, 2)) MB）"
+Write-Host "纯 Go 单文件程序已编译：$OutputPath（$([Math]::Round((Get-Item -LiteralPath $OutputPath).Length / 1MB, 2)) MB）"

@@ -1,13 +1,11 @@
 {
-  "package_version": "2.0.0",
-  "launcher_version": "2.0.0",
+  "package_version": "3.0.0",
+  "launcher_version": "3.0.0",
   "package_name": "衡账快速安装包",
-  "python_version": "3.14.3",
-  "python_abi_version": "3.14",
-  "python_series": "314",
-  "architectures": ["win_amd64", "win_arm64"],
+  "distribution": "pure-go-single-exe",
+  "architectures": ["win_amd64"],
   "minimum_windows_build": 17763,
-  "minimum_free_disk_mb": 180,
+  "minimum_free_disk_mb": 30,
   "low_memory_below_mb": 8192,
   "low_memory_below_cores": 3
 }

@@ -9,6 +9,7 @@ import Reports from './pages/Reports'
 import Settings from './pages/Settings'
 import Vouchers from './pages/Vouchers'
 import Books from './pages/Books'
+import { startBrowserSession } from './session'
 
 type PageKey = 'dashboard' | 'vouchers' | 'books' | 'reports' | 'closing' | 'customers' | 'bank' | 'settings' | 'operations'
 type LedgerForm = { name: string; company_name: string }
@@ -41,6 +42,8 @@ export default function App() {
   const [ledgerForm, setLedgerForm] = useState<LedgerForm>({ name: '', company_name: '' })
   const [creating, setCreating] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+
+  useEffect(() => startBrowserSession(), [])
 
   const applyLedgers = (list: AnyRecord[], preferred?: string) => {
     setLedgers(list)

@@ -242,3 +242,29 @@ local-accounting/
    尚未完成：真正的纯 Go 业务后端平移（当前 Go 仅启动器，业务 API 仍由内置 Python 提供）；
    安装包仍内置 Python 运行时；低内存模式下 Python 工作集约 83 MB，未达到 <50 MB 的
    Phase 4 指标。其他非核心增强：工资、固定资产、库存、发票/税务、多用户权限、多币种。
+
+十、v3.0.0 纯净 Go 单文件版与页面关闭自动退出（2026-12-27）
+------------------------------------------------------------------------
+1. 已把业务后端完整迁到 backend-go/server：纯 Go SQLite（modernc.org/sqlite，无 CGO）、
+   excelize、embed.FS；前端 dist、contracts/schema.sql、seeds/*.json 全部内嵌在单个
+   hengzhang.exe（约 16.4 MB）。运行此 exe 不需要 Python、Node 或 Go 运行时。
+2. Go 服务已实现原有业务 API：账套、科目/辅助/期初、凭证全生命周期与模板/附件、
+   账簿、三张报表与公式求值、损益结转/结账/反结账、客户经营台账、银行流水导入与
+   批量生成草稿、Excel 导入导出、13 数据集 CSV 批量导出、备份 ZIP 恢复为新账套、
+   审计日志与 verify-ledger。旧 Python 后端只作参考，不再进入安装包。
+3. 自动保存与退出：前端 session.ts 为每个页面生成独立 client_id，调用
+   /api/v1/session/hello 并每 3 秒心跳；pagehide/beforeunload 用 sendBeacon 发送 leave。
+   Go 服务活动页面 TTL=12 秒、宽限期=5 秒；最后一个页面离开或心跳超时后，
+   HTTP 服务关闭，manager.closeAll() 对所有账套数据库执行 PRAGMA wal_checkpoint(TRUNCATE)
+   后关闭，进程退出。所有已提交写操作同步落库，无待写缓冲区。
+   刷新或关闭单个标签而其他标签仍在时不会退出；浏览器强制结束由 TTL 兜底。
+4. installer/build-launcher.ps1 改为同步内嵌资产并编译 backend-go/server；
+   installer/build-package.ps1 重写为纯净版打包：只含单个 hengzhang.exe、启动入口、
+   install.ps1、使用说明、包清单与文档；删除 start.ps1、requirements-runtime.txt、
+   旧 backend-go/launcher 与 Python runtime。install.ps1 不再检查/复制任何 Python 运行时。
+5. 验收：冻结 HTTP 契约 3 项在纯 Go 后端通过；真实浏览器完整建账/期初/客户/凭证/
+   审核过账/三表/结转结账、出纳流水、CSV、备份恢复、模板附件、Excel、账套切换均通过；
+   实测关闭最后一个页面后 heartbeat TTL+宽限期约 20 秒内 hengzhang.exe 退出且端口释放，
+   重启后账套及 250 个科目仍在；安装包从隔离目录安装、启动、关闭退出亦通过。
+6. 说明：本版本仍不含报税/发票、工资、固定资产、库存、多用户权限、多币种；旧
+   backend-py/tests 保留为对照测试，成品验收使用 tests/e2e_contract 与浏览器验收。

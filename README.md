@@ -1,210 +1,125 @@
-# 衡账 · 本地小微企业复式记账软件
+# 衡账 · 本地小微企业复式记账软件（纯净 Go 单文件版）
 
-本项目已从 Phase 0 契约基线推进到**可实际使用的小微企业核心财务记账工作台**（不含报税功能）。仓库另保留 `D:\test-proj-accounting` 作为独立测试验收副本，两份代码保持同一 `main` 提交。
+**v3.0.0** 将业务后端从 Python 完整迁移到纯 Go：单个 `hengzhang.exe` 内嵌全部前端、schema、科目/现金流/报表种子，使用纯 Go SQLite 与 excelize；**运行时不需要 Python、Node.js、Go，不需要联网，也不依赖 CGO**。
 
-软件采用本地优先架构：只监听 `127.0.0.1`，一账套一 SQLite 文件（WAL），金额全部以整数「分」计算和存储，不依赖云端或外部服务。
+项目根目录 `D:\Proj-accounting` 与验收副本 `D:\test-proj-accounting` 保持同一 `main` 提交。原 `backend-py/` 仅作为历史契约参照与对照测试保留，**不进入安装包、不参与成品运行**。
 
-## Go 原生启动器与根目录入口
+## 一键使用
 
-- 项目根目录已提供 [启动衡账.cmd](</D:/Proj-accounting/启动衡账.cmd>)，双击即可运行当前项目（Windows）。
-- 启动器由 Go 编译为 `backend-go/bin/hengzhang.exe`（源码 `backend-go/launcher/main.go`，仅使用 Go 标准库，无模块下载依赖），负责查找项目根目录、选择项目 `.venv` 或安装包内置 Python、选择回环端口、读取 `install.json` 的低内存配置、拉起记账服务并打开默认浏览器。
-- 若启动器文件不存在，根目录 `.cmd` 会先调用 `installer/build-launcher.ps1` 自动查找 Go 工具链并编译；本机已安装 Go 1.27.5 到 `%LOCALAPPDATA%\Programs\Go`，并写入用户 PATH。
-- 也可直接调用：`backend-go\bin\hengzhang.exe --root . --no-browser --port 18090`。
-- 快速安装包 v2.0.0 由 `installer/build-package.ps1` 先编译 Go 启动器，再把 `hengzhang.exe` 放入安装包根目录；`installer/install.ps1` 会复制该程序、创建快捷方式和启动配置 `install.json`，安装后的“启动衡账.cmd”优先执行 `hengzhang.exe`，无需目标机器另外安装 Go 或联网。
+- **项目根目录启动器**：[启动衡账.cmd](</D:/Proj-accounting/启动衡账.cmd>)。双击后若 `backend-go\bin\hengzhang.exe` 不存在，会先调用 [build-launcher.ps1](</D:/Proj-accounting/installer/build-launcher.ps1>) 用本机 Go 编译，再启动纯 Go 服务并打开默认浏览器。
+- 直接调用：`backend-go\bin\hengzhang.exe --root . --no-browser --port 18090`。
+- 默认地址 <http://127.0.0.1:8000/>；被占用时自动选择空闲回环端口；只监听 `127.0.0.1`。
+- 数据默认在程序/项目根目录的 `data`；可用 `ACCOUNTING_DATA_DIR` 覆盖。
+- 本机已安装 Go 1.27.5（`%LOCALAPPDATA%\Programs\Go`，用户 PATH）；目标机器使用安装包时不需要 Go。
 
-> 说明：Go 当前用于原生启动器与安装包入口；业务 API 与完整会计逻辑仍由 Python 后端提供。真正的 Go 后端平移（无 Python 运行时的单 exe）仍是后续阶段。
+### 自动保存与退出
 
-## 已实现与验收的功能
+- 所有业务写操作通过 API **同步提交**到 SQLite（一账套一个 DB、WAL），没有延迟写入队列。
+- 每个浏览器页面在 `/api/v1/session/*` 登记租约并每 3 秒心跳。
+- 关闭最后一个页面后，Go 服务在宽限期（5 秒）后执行 `PRAGMA wal_checkpoint(TRUNCATE)`、关闭全部账套数据库并退出进程；浏览器强制结束未发送关闭通知时，心跳 TTL（12 秒）后同样自动退出。
+- 多标签页：关闭一个但仍有其他衡账页面时不会退出；刷新时旧租约离开、新租约在宽限期内进入，不会误退出。
+- 页面弹窗中尚未点击“保存/提交”的内容仍需按页面按钮提交；已提交的修改全部在关闭页面时自动落盘。自动化脚本可设置 `ACCOUNTING_DISABLE_AUTO_EXIT=1` 临时禁用无页面退出。
+
+## 已实现功能
 
 ### 1. 账套与基础资料
 
-- 多账套新建与切换，每个账套独立 SQLite 文件。
-- 小企业会计准则预置 250 个科目节点（66 个一级科目、212 个末级科目），可按编码/名称查询。
-- 辅助核算档案：客户、供应商、部门、项目。
-- 年度期初余额维护、试算平衡检查；已过账后自动锁定不能再改。
-- 月度期初快照重算接口与底层记录表。
+- 多账套新建与切换，每账套独立 SQLite 文件。
+- 小企业会计准则 250 个预置科目节点（66 个一级、212 个末级），辅助核算（客户/供应商/部门/项目）。
+- 年度期初余额、试算平衡、月度期初快照。
 
 ### 2. 凭证管理
 
-- 新增、查看、修改、删除、分页查询凭证。
-- 草稿 → 已审核 → 已记账三级状态；反审核回退草稿。
-- 借贷平衡、至少两行、启用末级科目、辅助核算匹配、现金流量项目强制门禁。
-- 审核、过账、删除等关键操作写入审计日志。
-- 已记账凭证红字冲销，自动生成反向分录的草稿凭证。
-- 常用凭证模板（保存、套用、删除）与凭证附件（上传、下载、删除）均已接入凭证工作台。
-- 现金/银行科目凭证必须指定现金流量项目（纯内部划转除外）。
+- 新增、查看、修改、删除、分页查询；草稿 → 已审核 → 已记账；反审核、过账、红字冲销。
+- 借贷平衡、至少两行、启用末级科目、辅助核算匹配、现金流项目门禁。
+- 常用凭证模板保存/套用/删除；凭证附件上传/下载/删除；审计日志。
 
-### 3. 账簿与三大报表
+### 3. 账簿与报表
 
-- 科目余额表：期初、本期、期末借贷分列，自动汇总。
-- 序时账、明细账、总账、辅助核算余额表、辅助核算明细账。
-- 资产负债表 53 行、利润表 32 行、现金流量表 22 行，按《小企业会计准则》公式从期初余额与已过账凭证全量重算。
-- 往来科目按辅助项/末级科目借贷方向重分类（`debit_side` / `credit_side`）。
-- 资产负债表单列“未结转本年利润”，结转前报表也保持平衡；损益结转凭证不冲减利润表收入费用。
-- 三张报表一键导出标准 Excel 工作簿。
-- 报表支持单个 CSV 导出；已记账/草稿状态口径见导出与导入说明。
+- 科目余额表、总账、明细账、序时账、辅助核算余额/明细账。
+- 资产负债表（53 行）、利润表（32 行）、现金流量表（22 行），按《小企业会计准则》公式从年度期初与已过账凭证全量重算。
+- 往来重分类 `debit_side` / `credit_side`、未结转本年利润、结转凭证不冲减利润表、现金流勾稽。
+- 报表 Excel 导出、单报表 CSV 导出。
 
 ### 4. 期末处理
 
-- 自动生成结转损益凭证草稿（收入、成本费用结转至 3103 本年利润）。
-- 未结转损益、有未过账凭证或期初不平衡时阻止结账，并给出中文原因。
-- 期末结账锁定本期及之前所有期间，禁止增删改凭证、反审核及反结账。
-- 反结账必须从最新已结账期间逐期逆序。
-- 月度期间状态列表。
+- 自动生成结转损益凭证草稿（结转至 3103 本年利润）、未结转/未过账/期初不平衡时阻止结账。
+- 期末结账锁期、必须逐期逆序反结账。
 
-### 5. 客户公司经营台账（M10）
+### 5. 客户公司经营台账
 
-- 每个客户公司独立台账，与客户辅助核算档案共用主数据。
-- 记录买入/卖出交易：交易对象、产品、数量、交易单价、交易总额、运输费、销售成本、利润额、备注。
-- 资金流动日志：流入/流出、金额、类型、日期、备注。
-- 每个客户持久化“持续总额”（跨月跨年永不清零），同时维护销售、采购、运输费、销售成本、利润、资金流入/流出累计。
-- 应收余额 = 累计销售 − 累计资金流入；应付余额 = 累计采购 − 累计资金流出；自动判定是否欠款及欠款方向。
-- 年度、月度及全周期汇总；数据由数据库触发器与交易/流水在同一事务内同步，避免持续总额与明细不一致。
-- 客户金额全部整数分；数量为正整数；销售利润 = 交易总额 − 销售成本 − 运输费，买入利润为 0。
+- 客户档案、买入/卖出交易、数量/单价/总额/运费/销售成本/利润、资金流水。
+- 年度/月度/全周期汇总；持续总额跨月跨年永不清零；应收/应付/欠款方向由数据库触发器维护。
 
-### 6. 出纳流水与批量导入导出（M6/M9）
+### 6. 出纳与批量导入导出
 
-- 银行流水 CSV/Excel（`.csv` / `.xlsx`）导入，字段 `tx_date,counterparty,summary,amount`；金额以字符串/Decimal 精确解析到分，非法行整批回滚。
-- 勾选多条未生成凭证的流水，统一选择对方科目、辅助核算和现金流量项目后，在一个事务内批量生成 DRAFT 凭证草稿。
-- 科目 Excel 导入导出（按编码新增或更新名称/辅助核算/启用状态，不改变已有科目的上级、类别和方向）。
-- 凭证 Excel 导出（当前期间，可按状态过滤）与导入（按日期/凭证字/号分组并原子导入为草稿，导入前全部预校验）。
-- **批量导出 CSV（ZIP）**：一次打包 13 个数据集——科目表、辅助核算档案、年度期初余额、凭证列表、凭证分录、科目余额表、序时账、客户公司、客户交易、客户资金流水、资产负债表、利润表、现金流量表；另含导出说明。所有 CSV 为 UTF-8 BOM、CRLF，金额同时提供整数分列和元文本列。
+- 银行流水 CSV/XLSX 导入、勾选多条并批量生成凭证草稿。
+- 科目 Excel 导入导出；凭证 Excel 按期间导入导出。
+- **批量导出 CSV（ZIP）**：科目表、辅助核算档案、年度期初余额、凭证列表、凭证分录、科目余额表、序时账、客户公司、客户交易、客户资金流水、资产负债表、利润表、现金流量表，共 13 个 UTF-8 BOM CSV；同时提供整数分与元文本列。
 
-### 7. 中文工作台（精斗云式本地界面）
+### 7. 数据安全与中文工作台
 
-- 全中文、面向中文用户的桌面端信息架构：深蓝左侧导航、顶部账套/期间栏、数据卡片、密集表格、弹窗表单。
-- 页面：工作台、凭证管理、账簿查询、财务报表、期末处理、客户经营台账、出纳流水、基础资料、数据安全。
-- 凭证编辑表格支持增删分录、借贷自动平衡提示、末级科目与辅助核算联动、现金流项目选择。
-- 基础资料支持期初余额录入、科目表查询、辅助核算档案新增；期初表会自动为客户/供应商等辅助科目展开对应档案行。
-- 数据安全页支持全库账务自检、下载账套 ZIP 备份、上传备份并恢复为**新账套**（保留原账套与附件）、批量导出 CSV。
-- 科目/凭证 Excel 导入导出在对应页面提供入口；凭证模板与附件在凭证编辑弹窗内操作。
-- 响应式布局，窄屏自动折叠侧栏；不依赖重型 UI 组件库。
+- 全库一致性自检、操作日志、账套 ZIP 备份下载、恢复为**新账套**（保留原账套与附件）。
+- 中文工作台九个页面：工作台、凭证管理、账簿查询、财务报表、期末处理、客户经营台账、出纳流水、基础资料、数据安全；响应式布局。
+- **不含报税、发票、税务申报。**
 
-## 本地运行
-
-环境：Windows 10/11，Python ≥ 3.11（本次验收为 Python 3.14.3 / SQLite 3.50.4），Node.js 仅前端开发构建需要；构建 Go 启动器另需 Go ≥ 1.23（本机已安装 1.27.5）。
+## 安装包 v3.0.0（纯净 Go）
 
 ```powershell
-cd <项目根目录>
-
-# 首次准备（本验收副本已安装好 .venv 与前端依赖，可跳过）
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".\backend-py[dev]"
-cd frontend
-npm ci
-npm run build
-
-# 构建 Go 启动器并用根目录启动器运行（推荐）
-.\installer\build-launcher.ps1
-.\启动衡账.cmd
+cd D:\Proj-accounting
+.\installer\build-package.ps1 -SkipFrontendBuild
 ```
 
-启动器会打开 <http://127.0.0.1:8000/>（被占用时自动选择空闲回环端口）。若只调试 Python 后端，也可以 `cd backend-py; ..\.venv\Scripts\python.exe -m app`。
+产物 [衡账-快速安装包-v3.0.0.zip](</D:/Proj-accounting/衡账-快速安装包-v3.0.0.zip>) 约 6.7 MB，解压约 16.5 MB，包含 10 个文件：`hengzhang.exe`、启动入口、安装脚本、使用说明、包清单与文档；**没有 Python 运行时、没有 runtime 目录、没有 frontend/backend 源码目录**。
 
-若做前端开发，可在 `frontend/` 执行 `npm run dev`（`http://127.0.0.1:5173`，`/api` 自动代理到 8000）；前端热更新不能替代生产构建，交付时以 `frontend/dist` 为准。
+- `build-package.ps1` 编译 `backend-go/server`（先同步 schema/seeds/frontend/dist 到内嵌目录），把唯一 exe 放入安装包。
+- `installer/install.ps1` 只复制纯 Go 程序、启动入口和文档，写 `install.json`（`runtime=pure-go`、`python_runtime_required=false`），创建“衡账”快捷方式。
+- 安装后 `启动衡账.cmd` 直接执行 `hengzhang.exe`；不再需要 `start.ps1` 或嵌入式 Python。
 
-数据默认存放于 `<项目根目录>\data`（已被 `.gitignore` 忽略）：
-
-```text
-data/
-├── ledgers/{账套UUID}.db 和 registry.json
-└── attachments/{账套UUID}/{期间}/{凭证ID}/
-```
-
-`ACCOUNTING_DATA_DIR` 可以改为其他本地目录；`ACCOUNTING_HOST` 只允许 `127.0.0.1`，禁止局域网暴露。
-
-## 自动化验收
+### 构建与自动化验收
 
 ```powershell
-# 1) 后端单元与流程测试（当前 29 项）
-cd backend-py
-..\.venv\Scripts\python.exe -m pytest
+cd D:\Proj-accounting\frontend; npm run build; npm test
+cd ..; .\installer\build-launcher.ps1
+. .\backend-go\bin\hengzhang.exe --root . --no-browser --port 18090
 
-# 2) Phase 0 契约/种子/建表幂等门禁（schema_version=3）
-..\.venv\Scripts\python.exe -m app.tools.validate_phase0
-
-# 3) 前端类型检查、构建、组件测试
-cd ..\frontend
-npm run build
-npm test
-
-# 4) 黑盒 HTTP 契约（先启动后端服务）
-cd ..\tests\e2e_contract
-..\..\.venv\Scripts\python.exe -m pytest
+# 另开终端：冻结 HTTP 契约测试（与语言无关）
+cd tests\e2e_contract
+$env:ACCOUNTING_BASE_URL='http://127.0.0.1:18090'
+..\..\.venv\Scripts\python.exe -m pytest -q
 ```
 
-当前黑盒 HTTP 契约共 3 项：健康探针、未知 API 路径 JSON 404、真实 HTTP 现销凭证到三表勾稽与全库自检。
-
-### 完整验收覆盖
-
-1. **自动化后端流程测试** `tests/test_accounting_workflow.py`
-   - 建账、期初试算平衡 → 销售凭证 → 收款 → 成本结转 → 审核/过账门禁 → 账簿三表 → 结转损益 → 结账锁期/反结账 → 红字冲销 → 报表导出 → ZIP 备份 → 全库自检；
-   - 客户公司交易、资金流水、持续总额、年度/月度汇总、欠款方向、删除回冲及非法交易拦截；
-   - 全部 29 项测试通过。
-2. **真实浏览器 UI 验收（Playwright + Chromium，无头模式）**
-   - 从空数据开始，在页面上完成：新建账套、录入并保存平衡的期初余额、新增客户、录入销售交易与收款流水、检查持续总额与欠款；
-   - 在凭证弹窗录入并提交两张凭证，逐张审核、过账；
-   - 在报表页验证资产总计 ¥7,000.00、净利润 ¥400.00、现金净增加额 ¥1,000.00；
-   - 在期末处理页生成结转损益凭证，回到凭证管理审核/过账，再完成期末结账；
-   - 页面全程中文，服务只监听 `127.0.0.1`。
-
-验收脚本临时位于 `.tmp/visual-tools/acceptance-ui.mjs`（被 Git 忽略，不随仓库分发）。Go 启动器用以下方式单独验收：
-
-```powershell
-.\installer\build-launcher.ps1
-.\backend-go\bin\hengzhang.exe --root . --no-browser --port 18090
-# 另开终端：Invoke-RestMethod http://127.0.0.1:18090/api/v1/health
-```
-
-### 快速安装包 v2.0.0
-
-```powershell
-cd <项目根目录>
-.\installer\build-package.ps1 -ReuseRuntimes
-```
-
-产物：`衡账-快速安装包-v2.0.0.zip` 与同名 `.sha256`。安装包包含 `hengzhang.exe`、x64/ARM64 内置 Python 运行时、完整后端、`frontend/dist`、种子、契约和使用说明；解压后双击“快速安装.cmd”即可。安装脚本会检测架构/内存/磁盘，复制 Go 启动器并创建“衡账”快捷方式。详细安装与硬件适配说明见安装包内 `使用说明.txt`。
+后端旧版对照测试仍保留在 `backend-py/tests`；new Go 成品以冻结 HTTP 契约与真实浏览器验收为准。
 
 ## 关键业务口径
 
-- **金额**：数据库 INTEGER、Python `int`、JSON 整数分；前端用字符串拆分的整数运算在“元文本”和“分”之间转换，不用浮点做金额计算。
-- **凭证写入**：单事务校验借贷平衡、至少两行、启用末级科目、辅助核算、现金流门禁；任一项失败回滚并返回中文错误。
-- **期间锁**：结账后本期及之前全部锁定；反结账只能逐期逆序。
-- **报表来源**：`期初余额 + 已过账凭证` 全量重算；已审核未过账凭证不进入账簿和报表。
-- **结转凭证**：收入、费用按发生额结转到 3103 本年利润；利润表取数会自动排除结转凭证对损益科目的清零影响；资产负债表通过 `pnl_profit()` 在结转前纳入未结转本年利润。
-- **客户持续总额**：永不按年度或月度清零；连续交易合计 = 累计销售 + 累计采购。
-- **不包含报税**：没有发票、税务申报、银企直连或多币种功能。
-
-## 已冻结的契约与种子
-
-- `contracts/schema.sql`：schema_version=3，18 张表 + 16 个触发器；本次为凭证增加 `source` 字段以区分手工、银行导入、损益结转与红冲来源。
-- `contracts/openapi.yaml`：OpenAPI 3.0.3，56 个路径、76 个操作、87 个 schema；新增批量 CSV 导出路径。
-- `seeds/small_biz_accounts.json`：250 个科目（66 个准则一级科目）。
-- `seeds/cash_flow_items.json`：16 个现金流分类项目。
-- `seeds/report_formulas.json`：107 行三表公式与勾稽检查，新增 `pnl_profit()` 年度中间利润勾稽函数。
-
-## 尚未覆盖的增强项
-
-- **Phase 4 的完整 Go 后端平移**尚未完成：Go 工具链已安装，当前 `backend-go` 已提供无第三方依赖的 Go 原生启动器；记账业务 API 仍由 Python 提供，安装包仍需内置 Python 运行时，并非“无 Python 的纯 Go 单 exe”。
-- 银行流水导入与 Excel 批量导入导出当前为单个文件/单个期间操作，不包含多文件队列或后台异步任务。
+- **金额**：数据库 INTEGER 分，Go `int64`，JSON 整数分；前端整数运算。Excel 元列使用精确 decimal/格式化读取。
+- **凭证写入**：单事务校验借贷平衡、至少两行、启用末级科目、辅助核算、现金流门禁。
+- **期间锁**：结账后本期及之前全部锁定；反结账逐期逆序。
+- **报表来源**：`期初余额 + 已过账凭证` 全量重算；已审核未过账不进入账簿报表。
+- **结转凭证**：收入费用结转到 3103；利润表排除结转对损益科目清零影响；资产负债表用 `pnl_profit()` 纳入结转前利润。
+- **客户持续总额**：永不按年度/月度清零，持续总额 = 累计销售 + 累计采购。
+- **报税**：不包含。
 
 ## 目录
 
 ```text
 项目根目录/
-├── 启动衡账.cmd                根目录一键启动（Go 启动器优先）
-├── backend-go/launcher/main.go Go 原生启动器 + build-launcher.ps1
-├── backend-go/bin/hengzhang.exe 本地编译产物（.gitignore 忽略）
-├── backend-py/app/
-│   ├── api/                    schemas、routes、deps、errors
-│   ├── db/                     SQLite 连接、权威 DDL 应用、种子装载
-│   ├── domain/accounting_engine/  纯会计规则、公式解析、校验
-│   ├── services/               凭证、账簿、报表、结转、客户、运维服务
-│   └── tools/validate_phase0.py
-├── frontend/src/
-│   ├── pages/                 工作台、凭证、账簿、报表、期末、客户、出纳、基础资料、数据安全
-│   ├── api.ts、App.tsx、styles.css
-├── contracts/、seeds/、installer/
-├── tests/e2e_contract/
-└── data/                       运行数据，.gitignore 忽略
+├── 启动衡账.cmd                    根目录启动器
+├── backend-go/server/main.go       纯 Go HTTP 服务、静态页面与生命周期
+├── backend-go/server/*.go          会计、账簿、报表、客户、银行、Excel/CSV、备份恢复
+├── backend-go/server/embedded/     内嵌 schema、seeds、frontend/dist
+├── backend-go/bin/hengzhang.exe    编译产物（约 16.4 MB，.gitignore 忽略）
+├── frontend/src/session.ts         页面租约、心跳、关闭页面离开
+├── installer/build-launcher.ps1    同步内嵌资产并编译纯 Go exe
+├── installer/build-package.ps1     纯 Go 安装包构建
+├── contracts/、seeds/              权威 DDL 与种子
+├── tests/e2e_contract/             冻结黑盒契约
+├── backend-py/                     历史参考与对照测试，不进入安装包
+└── data/                           运行数据，.gitignore 忽略
 ```
+
+## 尚未覆盖的增强项
+
+- 报税/发票、工资、固定资产、库存、多用户权限、多币种、云同步不在本次范围。
+- 银行流水/Excel 导入为同步单文件操作，不含后台队列。
