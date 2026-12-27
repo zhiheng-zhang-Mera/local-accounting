@@ -76,7 +76,7 @@ $assetsTarget = Join-Path $installerTarget 'assets'
 New-Item -ItemType Directory -Force -Path $assetsTarget | Out-Null
 Copy-Item -LiteralPath (Join-Path (Join-Path $installerDir 'assets') '使用说明.txt') -Destination $assetsTarget -Force
 Copy-Item -LiteralPath (Join-Path (Join-Path $installerDir 'assets') '使用说明.txt') -Destination $stageDir -Force
-foreach ($name in @('AGENT_WORKBOOK.txt', 'README.md', '使用说明书.md')) {
+foreach ($name in @('README.md', '使用说明书.md')) {
     Copy-Item -LiteralPath (Join-Path $repo $name) -Destination $stageDir -Force
 }
 

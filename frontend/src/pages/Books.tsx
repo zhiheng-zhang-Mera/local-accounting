@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, errorMessage, type AnyRecord } from '../api'
 import { formatCents } from '../lib/money'
+import EmptyGuide from '../components/EmptyGuide'
 
-type Props = { ledgerId: string; period: string }
+type Props = { ledgerId: string; period: string; onNavigate: (page: string) => void }
 
 const TABS = [
   { key: 'balance', label: '科目余额表' },
@@ -10,19 +11,20 @@ const TABS = [
   { key: 'detail', label: '明细账' },
 ] as const
 
-export default function Books({ ledgerId, period }: Props) {
+export default function Books({ ledgerId, period, onNavigate }: Props) {
   const [tab, setTab] = useState<'balance' | 'journal' | 'detail'>('balance')
   const [accounts, setAccounts] = useState<AnyRecord[]>([])
   const [accountCode, setAccountCode] = useState('1001')
   const [data, setData] = useState<AnyRecord | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [refreshKey, setRefreshKey] = useState(0)
 
   useEffect(() => {
     api<AnyRecord[]>(`/ledgers/${ledgerId}/accounts?active_only=true`)
       .then((items) => setAccounts(items.filter((item) => item.is_leaf)))
       .catch((err) => setError(errorMessage(err)))
-  }, [ledgerId])
+  }, [ledgerId, refreshKey])
 
   useEffect(() => {
     let active = true
@@ -50,7 +52,7 @@ export default function Books({ ledgerId, period }: Props) {
     return () => {
       active = false
     }
-  }, [ledgerId, period, tab, accountCode])
+  }, [ledgerId, period, tab, accountCode, refreshKey])
 
   const selectedAccount = accounts.find((item) => item.code === accountCode)
   const totalOpeningDebit = useMemo(
@@ -96,8 +98,22 @@ export default function Books({ ledgerId, period }: Props) {
             </button>
           ))}
         </div>
-        {error && <div className="alert alert-error">{error}</div>}
+        {error && (
+          <div className="alert alert-error">
+            <span>{error}</span>
+            <button className="btn small" onClick={() => setRefreshKey((value) => value + 1)}>重新加载</button>
+          </div>
+        )}
         {loading && <div className="empty-state">正在加载账簿……</div>}
+        {!loading && error && !data && (
+          <EmptyGuide
+            description={`${period} 目前没有读取到账簿数据。请确认账套已经创建、会计期间选择正确，然后先提供期初余额或本期已过账凭证信息，账簿会自动生成。`}
+          >
+            <button className="btn btn-primary" onClick={() => onNavigate('settings')}>去录入期初余额</button>
+            <button className="btn" onClick={() => onNavigate('vouchers')}>去新增凭证</button>
+            <button className="btn" onClick={() => setRefreshKey((value) => value + 1)}>重新加载</button>
+          </EmptyGuide>
+        )}
 
         {!loading && tab === 'balance' && data && (
           <>
@@ -126,7 +142,16 @@ export default function Books({ ledgerId, period }: Props) {
                     </tr>
                   ))}
                   {(!data.items || data.items.length === 0) && (
-                    <tr><td colSpan={9} className="empty-cell">本期及期初均无余额记录</td></tr>
+                    <tr>
+                      <td colSpan={9}>
+                        <EmptyGuide
+                          description={`${period} 目前为空，本期及期初都没有余额记录。请提供期初余额信息，或录入本期业务凭证并完成审核、过账；保存后这里会自动生成科目余额表。`}
+                        >
+                          <button className="btn btn-primary" onClick={() => onNavigate('settings')}>去录入期初余额</button>
+                          <button className="btn" onClick={() => onNavigate('vouchers')}>去新增凭证</button>
+                        </EmptyGuide>
+                      </td>
+                    </tr>
                   )}
                 </tbody>
                 <tfoot>
@@ -170,7 +195,16 @@ export default function Books({ ledgerId, period }: Props) {
                   </tr>
                 ))}
                 {(!data.items || data.items.length === 0) && (
-                  <tr><td colSpan={8} className="empty-cell">本期尚无已过账凭证</td></tr>
+                  <tr>
+                    <td colSpan={8}>
+                      <EmptyGuide
+                        description={`${period} 目前为空。请先在凭证管理提供业务信息（日期、摘要、科目、借方或贷方金额、必要的辅助核算和现金流量项目），保存并完成审核、过账后，这里会自动显示序时账。`}
+                      >
+                        <button className="btn btn-primary" onClick={() => onNavigate('vouchers')}>去新增凭证</button>
+                        <button className="btn" onClick={() => onNavigate('settings')}>先录入期初余额</button>
+                      </EmptyGuide>
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
@@ -206,7 +240,16 @@ export default function Books({ ledgerId, period }: Props) {
                     </tr>
                   ))}
                   {(!data.entries?.items || data.entries.items.length === 0) && (
-                    <tr><td colSpan={7} className="empty-cell">本期该科目没有已过账明细</td></tr>
+                    <tr>
+                      <td colSpan={7}>
+                        <EmptyGuide
+                          description={`${period} 该科目目前为空，没有已过账明细。请先在凭证管理提供涉及该科目的业务信息，完成审核并过账后，这里会自动显示明细账。`}
+                        >
+                          <button className="btn btn-primary" onClick={() => onNavigate('vouchers')}>去新增凭证</button>
+                          <button className="btn" onClick={() => onNavigate('settings')}>去维护期初余额</button>
+                        </EmptyGuide>
+                      </td>
+                    </tr>
                   )}
                 </tbody>
               </table>

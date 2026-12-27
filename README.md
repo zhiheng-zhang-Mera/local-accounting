@@ -4,7 +4,7 @@
 
 **v3.0.0** 将业务后端从 Python 完整迁移到纯 Go：单个 `hengzhang.exe` 内嵌全部前端、schema、科目/现金流/报表种子，使用纯 Go SQLite 与 excelize；**运行时不需要 Python、Node.js、Go，不需要联网，也不依赖 CGO**。
 
-项目根目录 `D:\Proj-accounting` 与验收副本 `D:\test-proj-accounting` 保持同一 `main` 提交。原 `backend-py/` 仅作为历史契约参照与对照测试保留，**不进入安装包、不参与成品运行**。
+项目根目录 `D:\Proj-accounting` 与验收副本 `D:\test-proj-accounting` 保持同一 `main` 提交。仓库已清理历史 Python 后端、临时缓存和重复生成文件，只保留 Go 成品源码、前端源码、契约种子、安装器、测试与使用文档。
 
 ## 一键使用
 
@@ -72,7 +72,7 @@ cd D:\Proj-accounting
 .\installer\build-package.ps1 -SkipFrontendBuild
 ```
 
-产物 [衡账-快速安装包-v3.0.0.zip](</D:/Proj-accounting/衡账-快速安装包-v3.0.0.zip>) 约 6.73 MB，解压约 16.49 MB，包含 11 个文件：`hengzhang.exe`、启动入口、安装脚本、`使用说明书.md`、包清单与文档；**没有 Python 运行时、没有 runtime 目录、没有 frontend/backend 源码目录**。
+产物 [衡账-快速安装包-v3.0.0.zip](</D:/Proj-accounting/衡账-快速安装包-v3.0.0.zip>) 约 6.7 MB，解压约 16.5 MB，包含 10 个文件：`hengzhang.exe`、启动入口、安装脚本、`使用说明书.md`、包清单与文档；**没有 Python 运行时、没有 runtime 目录、没有 frontend/backend 源码目录**。
 
 - `build-package.ps1` 编译 `backend-go/server`（先同步 schema/seeds/frontend/dist 到内嵌目录），把唯一 exe 放入安装包。
 - `installer/install.ps1` 只复制纯 Go 程序、启动入口和文档，写 `install.json`（`runtime=pure-go`、`python_runtime_required=false`），创建“衡账”快捷方式。
@@ -85,13 +85,14 @@ cd D:\Proj-accounting\frontend; npm run build; npm test
 cd ..; .\installer\build-launcher.ps1
 . .\backend-go\bin\hengzhang.exe --root . --no-browser --port 18090
 
-# 另开终端：冻结 HTTP 契约测试（与语言无关）
+# 另开终端：冻结 HTTP 契约测试（测试运行器需要 Python/pytest/httpx，成品运行不需要）
+# 首次运行测试：python -m venv .venv; .\.venv\Scripts\python.exe -m pip install -r tests\e2e_contract\requirements.txt
 cd tests\e2e_contract
 $env:ACCOUNTING_BASE_URL='http://127.0.0.1:18090'
 ..\..\.venv\Scripts\python.exe -m pytest -q
 ```
 
-后端旧版对照测试仍保留在 `backend-py/tests`；new Go 成品以冻结 HTTP 契约与真实浏览器验收为准。
+产品运行只需要 `hengzhang.exe`；Python 只用于运行黑盒契约测试和前端构建工具 `npm`，均不属于运行时依赖。旧 Python 后端已清理，不再保留重复实现。
 
 ## 关键业务口径
 
@@ -110,14 +111,14 @@ $env:ACCOUNTING_BASE_URL='http://127.0.0.1:18090'
 ├── 启动衡账.cmd                    根目录启动器
 ├── backend-go/server/main.go       纯 Go HTTP 服务、静态页面与生命周期
 ├── backend-go/server/*.go          会计、账簿、报表、客户、银行、Excel/CSV、备份恢复
-├── backend-go/server/embedded/     内嵌 schema、seeds、frontend/dist
+├── backend-go/server/embedded/    构建时生成的内嵌 schema、seeds、frontend/dist（.gitignore 忽略）
 ├── backend-go/bin/hengzhang.exe    编译产物（约 16.4 MB，.gitignore 忽略）
 ├── frontend/src/session.ts         页面租约、心跳、关闭页面离开
 ├── installer/build-launcher.ps1    同步内嵌资产并编译纯 Go exe
 ├── installer/build-package.ps1     纯 Go 安装包构建
 ├── contracts/、seeds/              权威 DDL 与种子
 ├── tests/e2e_contract/             冻结黑盒契约
-├── backend-py/                     历史参考与对照测试，不进入安装包
+├── 使用说明书.md                   面向使用者的分步操作手册
 └── data/                           运行数据，.gitignore 忽略
 ```
 

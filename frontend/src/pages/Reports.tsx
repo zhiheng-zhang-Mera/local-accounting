@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { api, errorMessage, type AnyRecord } from '../api'
 import { formatCents } from '../lib/money'
+import EmptyGuide from '../components/EmptyGuide'
 
-type Props = { ledgerId: string; period: string }
+type Props = { ledgerId: string; period: string; onNavigate: (page: string) => void }
 
 const REPORTS = [
   { key: 'balance_sheet', label: '资产负债表' },
@@ -10,11 +11,12 @@ const REPORTS = [
   { key: 'cash_flow_statement', label: '现金流量表' },
 ] as const
 
-export default function Reports({ ledgerId, period }: Props) {
+export default function Reports({ ledgerId, period, onNavigate }: Props) {
   const [reportId, setReportId] = useState<(typeof REPORTS)[number]['key']>('balance_sheet')
   const [data, setData] = useState<AnyRecord | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [refreshKey, setRefreshKey] = useState(0)
 
   useEffect(() => {
     let active = true
@@ -36,9 +38,12 @@ export default function Reports({ ledgerId, period }: Props) {
     return () => {
       active = false
     }
-  }, [ledgerId, period, reportId])
+  }, [ledgerId, period, reportId, refreshKey])
 
   const visibleChecks = (data?.checks ?? []).filter((check: AnyRecord) => check.default_visible)
+  const hasReportData = (data?.rows ?? []).some(
+    (row: AnyRecord) => Number(row.primary_cents) !== 0 || Number(row.secondary_cents) !== 0,
+  )
   const exportHref = `/api/v1/ledgers/${ledgerId}/reports/${reportId}/export?period=${period}`
 
   return (
@@ -61,9 +66,31 @@ export default function Reports({ ledgerId, period }: Props) {
             </button>
           ))}
         </div>
-        {error && <div className="alert alert-error">{error}</div>}
+        {error && (
+          <div className="alert alert-error">
+            <span>{error}</span>
+            <button className="btn small" onClick={() => setRefreshKey((value) => value + 1)}>重新加载</button>
+          </div>
+        )}
         {loading && <div className="empty-state">正在生成报表……</div>}
-        {!loading && data && (
+        {!loading && error && !data && (
+          <EmptyGuide
+            description="目前没有读取到报表数据。请确认账套已经创建、会计期间选择正确，然后先提供期初余额或本期已过账凭证信息，报表会自动生成。"
+          >
+            <button className="btn btn-primary" onClick={() => onNavigate('settings')}>去录入期初余额</button>
+            <button className="btn" onClick={() => onNavigate('vouchers')}>去新增凭证</button>
+            <button className="btn" onClick={() => setRefreshKey((value) => value + 1)}>重新加载</button>
+          </EmptyGuide>
+        )}
+        {!loading && data && !hasReportData && (
+          <EmptyGuide
+            description={`${period} 期间目前为空，尚未读取到有余额或发生额的报表数据。请先提供期初余额信息，或在凭证管理录入本期业务并完成审核、过账；有数据后报表会自动显示。`}
+          >
+            <button className="btn btn-primary" onClick={() => onNavigate('settings')}>去录入期初余额</button>
+            <button className="btn" onClick={() => onNavigate('vouchers')}>去新增凭证</button>
+          </EmptyGuide>
+        )}
+        {!loading && data && hasReportData && (
           <>
             <div className="report-heading">
               <div>

@@ -222,8 +222,8 @@ export default function App() {
             <Dashboard ledgerId={ledgerId} period={period} companyName={currentLedger?.company_name ?? ''} onNavigate={(next) => setPage(next as PageKey)} />
           )}
           {page === 'vouchers' && <Vouchers ledgerId={ledgerId} period={period} />}
-          {page === 'books' && <Books ledgerId={ledgerId} period={period} />}
-          {page === 'reports' && <Reports ledgerId={ledgerId} period={period} />}
+          {page === 'books' && <Books ledgerId={ledgerId} period={period} onNavigate={(next) => setPage(next as PageKey)} />}
+          {page === 'reports' && <Reports ledgerId={ledgerId} period={period} onNavigate={(next) => setPage(next as PageKey)} />}
           {page === 'closing' && <Closing ledgerId={ledgerId} period={period} onNavigate={(next) => setPage(next as PageKey)} />}
           {page === 'customers' && <Customers ledgerId={ledgerId} period={period} />}
           {page === 'bank' && <Bank ledgerId={ledgerId} period={period} onNavigate={(next) => setPage(next as PageKey)} />}

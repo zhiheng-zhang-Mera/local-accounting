@@ -37,8 +37,11 @@ export async function api<T = JsonRecord>(path: string, init: RequestInit = {}):
 }
 
 export function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message
-  return '操作失败，请稍后重试'
+  const raw = error instanceof Error ? error.message : String(error ?? '')
+  if (/failed to fetch|fetch failed|networkerror|network error|load failed|econnrefused|err_connection_refused/i.test(raw)) {
+    return '暂时无法连接本机记账服务。请确认衡账程序仍在运行、没有关闭最后的页面，然后刷新页面重试。'
+  }
+  return raw || '操作失败，请稍后重试'
 }
 
 export function queryString(params: Record<string, string | number | boolean | undefined | null>): string {

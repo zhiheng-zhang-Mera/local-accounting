@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { centsToYuanInput, formatCents, yuanInputToCents } from './lib/money'
+import { errorMessage } from './api'
 
 const LEDGER = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -43,6 +44,14 @@ describe('整数分金额工具', () => {
     expect(centsToYuanInput(338_998_050)).toBe('3389980.50')
     expect(() => yuanInputToCents('1.234')).toThrow('最多两位小数')
   })
+
+  it('把浏览器 Failed to fetch 替换为可操作的中文提示', () => {
+    expect(errorMessage(new TypeError('Failed to fetch'))).toBe(
+      '暂时无法连接本机记账服务。请确认衡账程序仍在运行、没有关闭最后的页面，然后刷新页面重试。',
+    )
+    expect(errorMessage(new Error('Failed to fetch'))).toContain('暂时无法连接本机记账服务')
+    expect(errorMessage(new Error('借贷不平衡'))).toBe('借贷不平衡')
+  })
 })
 
 describe('衡账工作台', () => {
@@ -82,5 +91,37 @@ describe('衡账工作台', () => {
     expect(await screen.findByRole('button', { name: '新增凭证' })).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: '当前账套' })).toBeInTheDocument()
     expect(screen.queryByText(/Phase|Win11/)).not.toBeInTheDocument()
+  })
+
+  it('账簿和财务报表为空时显示“目前为空”并引导用户创建信息', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        let data: unknown = {}
+        if (url.endsWith('/api/v1/ledgers')) data = [LEDGER]
+        else if (url.includes('/periods')) data = []
+        else if (url.includes('/reports/')) data = emptyReport()
+        else if (url.includes('/customer-companies')) data = { items: [] }
+        else if (url.includes('/accounts?active_only=true')) {
+          data = [{ code: '1001', name: '库存现金', is_leaf: true, is_active: true }]
+        } else if (url.includes('/books/account-balances')) {
+          data = { items: [], total: 0, page: 1, page_size: 500 }
+        }
+        return { ok: true, status: 200, json: async () => data }
+      }),
+    )
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: '工作台' })
+    await screen.findByRole('button', { name: /账簿查询/ })
+    fireEvent.click(screen.getByRole('button', { name: /账簿查询/ }))
+    expect(await screen.findByRole('button', { name: '去录入期初余额' })).toBeInTheDocument()
+    expect(screen.getByText('目前为空')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '去新增凭证' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /财务报表/ }))
+    expect(await screen.findByRole('button', { name: '去录入期初余额' })).toBeInTheDocument()
+    expect(screen.getByText('目前为空')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '去新增凭证' }).length).toBeGreaterThan(0)
   })
 })
