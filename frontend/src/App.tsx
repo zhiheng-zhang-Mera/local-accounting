@@ -42,6 +42,11 @@ export default function App() {
   const [ledgerForm, setLedgerForm] = useState<LedgerForm>({ name: '', company_name: '' })
   const [creating, setCreating] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [message, setMessage] = useState('')
+  const [copying, setCopying] = useState(false)
+  const [showRenameModal, setShowRenameModal] = useState(false)
+  const [renameForm, setRenameForm] = useState({ name: '', company_name: '' })
+  const [renaming, setRenaming] = useState(false)
 
   useEffect(() => startBrowserSession(), [])
 
@@ -132,6 +137,57 @@ export default function App() {
     }
   }
 
+  const copyLedger = async () => {
+    if (!ledgerId || copying) return
+    setCopying(true)
+    setError('')
+    setMessage('')
+    try {
+      const copied = await api<AnyRecord>(`/ledgers/${ledgerId}/copy`, { method: 'POST' })
+      setPeriod(defaultPeriod())
+      setPage('dashboard')
+      await loadLedgers(copied.id)
+      setLedgerId(copied.id)
+      setMessage(`已复制账套“${copied.name}”，副本数据与原账套完全一致，并已自动切换到副本。`)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setCopying(false)
+    }
+  }
+
+  const openRenameModal = () => {
+    if (!currentLedger) return
+    setError('')
+    setMessage('')
+    setRenameForm({ name: String(currentLedger.name ?? ''), company_name: String(currentLedger.company_name ?? '') })
+    setShowRenameModal(true)
+  }
+
+  const renameLedger = async () => {
+    if (!ledgerId || renaming) return
+    const name = renameForm.name.trim()
+    if (!name) {
+      setError('账套名称不能为空')
+      return
+    }
+    setRenaming(true)
+    setError('')
+    try {
+      const updated = await api<AnyRecord>(`/ledgers/${ledgerId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name, company_name: renameForm.company_name.trim() || name }),
+      })
+      await loadLedgers(ledgerId)
+      setShowRenameModal(false)
+      setMessage(`账套名称已修改为“${updated.name}”，修改已保存。`)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setRenaming(false)
+    }
+  }
+
   const currentLedger = ledgers.find((item) => item.id === ledgerId)
   const currentNav = NAV.find((item) => item.key === page) ?? NAV[0]
 
@@ -211,12 +267,15 @@ export default function App() {
             <label className="topbar-field"><span>会计期间</span>
               <input type="month" value={period} onChange={(e) => setPeriod(e.target.value)} />
             </label>
+            <button className="btn small" disabled={copying || !currentLedger} onClick={copyLedger}>{copying ? '正在复制…' : '复制账套'}</button>
+            <button className="btn small" disabled={!currentLedger} onClick={openRenameModal}>重命名</button>
             <button className="btn" onClick={() => setShowLedgerModal(true)}>＋ 新建账套</button>
             <div className="user-badge"><span>财</span><b>本地财务</b></div>
           </div>
         </header>
 
         <main className="main-content">
+          {message && <div className="alert alert-success">{message}<button className="link-button" onClick={() => setMessage('')}>关闭</button></div>}
           {error && <div className="alert alert-error">{error}</div>}
           {page === 'dashboard' && (
             <Dashboard ledgerId={ledgerId} period={period} companyName={currentLedger?.company_name ?? ''} onNavigate={(next) => setPage(next as PageKey)} />
@@ -255,6 +314,20 @@ export default function App() {
               <label><span>企业名称</span><input value={ledgerForm.company_name} onChange={(e) => setLedgerForm({ ...ledgerForm, company_name: e.target.value })} placeholder="如：宁波衡账贸易有限公司" /></label>
             </div>
             <div className="modal-actions"><button className="btn" onClick={() => setShowLedgerModal(false)}>取消</button><button className="btn btn-primary" disabled={creating} onClick={createLedger}>{creating ? '正在建账……' : '创建账套'}</button></div>
+          </div>
+        </div>
+      )}
+
+      {showRenameModal && currentLedger && (
+        <div className="modal-backdrop">
+          <div className="modal small-modal">
+            <div className="modal-header"><div><h2>修改账套名称</h2><p>账套名称可随时自定义修改；企业名称也可一并调整，账套数据不受影响。</p></div><button className="icon-btn" onClick={() => setShowRenameModal(false)}>×</button></div>
+            {error && <div className="alert alert-error">{error}</div>}
+            <div className="form-grid">
+              <label><span>账套名称 *</span><input value={renameForm.name} onChange={(e) => setRenameForm({ ...renameForm, name: e.target.value })} placeholder="请输入新的账套名称" autoFocus /></label>
+              <label><span>企业名称</span><input value={renameForm.company_name} onChange={(e) => setRenameForm({ ...renameForm, company_name: e.target.value })} placeholder="请输入企业名称" /></label>
+            </div>
+            <div className="modal-actions"><button className="btn" onClick={() => setShowRenameModal(false)}>取消</button><button className="btn btn-primary" disabled={renaming} onClick={renameLedger}>{renaming ? '正在保存……' : '保存修改'}</button></div>
           </div>
         </div>
       )}

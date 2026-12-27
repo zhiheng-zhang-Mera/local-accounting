@@ -255,6 +255,14 @@ func (a *appServer) routes() http.Handler {
 		writeJSON(w, 200, ledger)
 		return nil
 	}))
+	mux.HandleFunc("POST /api/v1/ledgers/{id}/copy", a.h(func(w http.ResponseWriter, r *http.Request) error {
+		ledger, err := a.manager.copyLedger(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 201, ledger)
+		return nil
+	}))
 
 	// accounts
 	mux.HandleFunc("GET /api/v1/ledgers/{id}/accounts", a.h(func(w http.ResponseWriter, r *http.Request) error {

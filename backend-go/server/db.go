@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -434,4 +435,148 @@ func requiresLedgerID(path string) (string, bool) {
 		return parts[3], true
 	}
 	return "", false
+}
+
+func stripCopySuffix(name string) string {
+	trimmed := strings.TrimSpace(name)
+	marker := "-副本-"
+	index := strings.LastIndex(trimmed, marker)
+	if index < 0 || index+len(marker) >= len(trimmed) {
+		return trimmed
+	}
+	digits := trimmed[index+len(marker):]
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return trimmed
+		}
+	}
+	base := strings.TrimSpace(trimmed[:index])
+	if base == "" {
+		return trimmed
+	}
+	return base
+}
+
+func nextCopyName(base string, existing map[string]bool) string {
+	for n := 1; ; n++ {
+		candidate := fmt.Sprintf("%s-副本-%d", base, n)
+		if !existing[candidate] {
+			return candidate
+		}
+	}
+}
+
+func copyDirectory(source, target string) error {
+	info, err := os.Stat(source)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		destination := filepath.Join(target, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(destination, 0o755)
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.Create(destination)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			out.Close()
+			return err
+		}
+		return out.Close()
+	})
+}
+
+// copyLedger makes a complete point-in-time copy: SQLite snapshot, attachments,
+// customers, vouchers, opening balances, audit data and reports all come from the
+// same source database. The new ledger gets an independent UUID and attachment path.
+func (m *ledgerManager) copyLedger(sourceID string) (map[string]any, error) {
+	source, err := m.getLedger(sourceID)
+	if err != nil {
+		return nil, err
+	}
+	sourceDB, err := m.openDB(sourceID)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	registry := m.readRegistry()
+	newID := uuid.NewString()
+	existingNames := map[string]bool{}
+	for _, row := range registry {
+		existingNames[toStr(row["name"])] = true
+	}
+	base := stripCopySuffix(toStr(source["name"]))
+	newName := nextCopyName(base, existingNames)
+	newDBPath := filepath.Join(m.ledgersDir, newID+".db")
+	newAttachmentDir := filepath.Join(m.attachmentsDir, newID)
+	cleanup := func() {
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			_ = os.Remove(newDBPath + suffix)
+		}
+		_ = os.RemoveAll(newAttachmentDir)
+	}
+
+	// VACUUM INTO creates a transactionally consistent standalone snapshot even while
+	// the source ledger has WAL pages.
+	quoted := strings.ReplaceAll(newDBPath, "'", "''")
+	if _, err := sourceDB.Exec("VACUUM INTO '" + quoted + "'"); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("复制账套数据库失败：%w", err)
+	}
+	copyDB, err := sql.Open("sqlite", newDBPath)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	copyDB.SetMaxOpenConns(1)
+	_, updateErr := copyDB.Exec(
+		"UPDATE vouchers SET attachment_path = replace(attachment_path, ?, ?) WHERE attachment_path LIKE ?",
+		"attachments/"+sourceID+"/", "attachments/"+newID+"/", "attachments/"+sourceID+"/%",
+	)
+	closeErr := copyDB.Close()
+	if updateErr != nil {
+		cleanup()
+		return nil, updateErr
+	}
+	if closeErr != nil {
+		cleanup()
+		return nil, closeErr
+	}
+	if err := copyDirectory(filepath.Join(m.attachmentsDir, sourceID), newAttachmentDir); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("复制账套附件失败：%w", err)
+	}
+	now := nowUTC()
+	ledger := map[string]any{
+		"id": newID, "name": newName, "company_name": toStr(source["company_name"]),
+		"created_at": now, "updated_at": now,
+	}
+	registry = append(registry, ledger)
+	if err := m.writeRegistry(registry); err != nil {
+		cleanup()
+		return nil, err
+	}
+	return ledger, nil
 }
