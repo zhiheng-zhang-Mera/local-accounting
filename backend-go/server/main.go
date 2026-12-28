@@ -190,6 +190,8 @@ func (a *appServer) routes() http.Handler {
 		writeJSON(w, 200, map[string]any{"ok": true, "active_pages": a.sessions.activeCount()})
 	})
 
+	mux.HandleFunc("GET /api/v1/ledgers/{id}/field-suggestions/{field}", a.h(a.suggestFieldValues))
+
 	// ledgers
 	mux.HandleFunc("GET /api/v1/ledgers", a.h(func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, a.manager.listLedgers())

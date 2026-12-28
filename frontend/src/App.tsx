@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import SuggestionInput from './components/SuggestionInput'
 import { api, errorMessage, type AnyRecord } from './api'
 import Closing from './pages/Closing'
 import Bank from './pages/Bank'
@@ -214,8 +215,8 @@ export default function App() {
           <h2>新建第一个账套</h2>
           <p>账套建立后自动带入小企业会计准则科目、客户经营台账与报表公式。</p>
           {error && <div className="alert alert-error">{error}</div>}
-          <label><span>账套名称</span><input value={ledgerForm.name} onChange={(e) => setLedgerForm({ ...ledgerForm, name: e.target.value })} placeholder="如：衡账演示账套" /></label>
-          <label><span>企业名称</span><input value={ledgerForm.company_name} onChange={(e) => setLedgerForm({ ...ledgerForm, company_name: e.target.value })} placeholder="如：宁波衡账贸易有限公司" /></label>
+          <label><span>账套名称</span><SuggestionInput options={ledgers.map((ledger) => ledger.name ?? '')} value={ledgerForm.name} onValueChange={(value) => setLedgerForm({ ...ledgerForm, name: value })} placeholder="如：衡账演示账套" /></label>
+          <label><span>企业名称</span><SuggestionInput options={ledgers.map((ledger) => ledger.company_name ?? '')} value={ledgerForm.company_name} onValueChange={(value) => setLedgerForm({ ...ledgerForm, company_name: value })} placeholder="如：宁波衡账贸易有限公司" /></label>
           <button className="btn btn-primary wide" disabled={creating} onClick={createLedger}>{creating ? '正在建账……' : '创建账套并进入'}</button>
         </div>
       </div>
@@ -310,8 +311,8 @@ export default function App() {
             <div className="modal-header"><div><h2>新建账套</h2><p>每个账套使用独立的本地 SQLite 数据库，数据互不影响。</p></div><button className="icon-btn" onClick={() => setShowLedgerModal(false)}>×</button></div>
             {error && <div className="alert alert-error">{error}</div>}
             <div className="form-grid">
-              <label><span>账套名称 *</span><input value={ledgerForm.name} onChange={(e) => setLedgerForm({ ...ledgerForm, name: e.target.value })} placeholder="如：2026 年经营账" /></label>
-              <label><span>企业名称</span><input value={ledgerForm.company_name} onChange={(e) => setLedgerForm({ ...ledgerForm, company_name: e.target.value })} placeholder="如：宁波衡账贸易有限公司" /></label>
+              <label><span>账套名称 *</span><SuggestionInput options={ledgers.map((ledger) => ledger.name ?? '')} value={ledgerForm.name} onValueChange={(value) => setLedgerForm({ ...ledgerForm, name: value })} placeholder="如：2026 年经营账" /></label>
+              <label><span>企业名称</span><SuggestionInput options={ledgers.map((ledger) => ledger.company_name ?? '')} value={ledgerForm.company_name} onValueChange={(value) => setLedgerForm({ ...ledgerForm, company_name: value })} placeholder="如：宁波衡账贸易有限公司" /></label>
             </div>
             <div className="modal-actions"><button className="btn" onClick={() => setShowLedgerModal(false)}>取消</button><button className="btn btn-primary" disabled={creating} onClick={createLedger}>{creating ? '正在建账……' : '创建账套'}</button></div>
           </div>
@@ -324,8 +325,8 @@ export default function App() {
             <div className="modal-header"><div><h2>修改账套名称</h2><p>账套名称可随时自定义修改；企业名称也可一并调整，账套数据不受影响。</p></div><button className="icon-btn" onClick={() => setShowRenameModal(false)}>×</button></div>
             {error && <div className="alert alert-error">{error}</div>}
             <div className="form-grid">
-              <label><span>账套名称 *</span><input value={renameForm.name} onChange={(e) => setRenameForm({ ...renameForm, name: e.target.value })} placeholder="请输入新的账套名称" autoFocus /></label>
-              <label><span>企业名称</span><input value={renameForm.company_name} onChange={(e) => setRenameForm({ ...renameForm, company_name: e.target.value })} placeholder="请输入企业名称" /></label>
+              <label><span>账套名称 *</span><SuggestionInput options={ledgers.map((ledger) => ledger.name ?? '')} value={renameForm.name} onValueChange={(value) => setRenameForm({ ...renameForm, name: value })} placeholder="请输入新的账套名称" autoFocus /></label>
+              <label><span>企业名称</span><SuggestionInput options={ledgers.map((ledger) => ledger.company_name ?? '')} value={renameForm.company_name} onValueChange={(value) => setRenameForm({ ...renameForm, company_name: value })} placeholder="请输入企业名称" /></label>
             </div>
             <div className="modal-actions"><button className="btn" onClick={() => setShowRenameModal(false)}>取消</button><button className="btn btn-primary" disabled={renaming} onClick={renameLedger}>{renaming ? '正在保存……' : '保存修改'}</button></div>
           </div>

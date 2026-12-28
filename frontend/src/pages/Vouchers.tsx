@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
 import { api, errorMessage, type AnyRecord } from '../api'
+import SuggestionInput from '../components/SuggestionInput'
 import { centsToYuanInput, formatCents, yuanInputToCents } from '../lib/money'
 
 type Props = { ledgerId: string; period: string }
@@ -413,7 +414,7 @@ export default function Vouchers({ ledgerId, period }: Props) {
               <label><span>凭证日期</span><input type="date" value={form.voucher_date} onChange={(e) => setForm({ ...form, voucher_date: e.target.value })} /></label>
               <label><span>凭证字</span><select value={form.voucher_word} onChange={(e) => setForm({ ...form, voucher_word: e.target.value })}><option>记</option><option>收</option><option>付</option><option>转</option></select></label>
               <label><span>凭证号</span><input placeholder="自动顺号" value={form.voucher_no} onChange={(e) => setForm({ ...form, voucher_no: e.target.value })} inputMode="numeric" /></label>
-              <label><span>制单人</span><input value={form.prepared_by} onChange={(e) => setForm({ ...form, prepared_by: e.target.value })} /></label>
+              <label><span>制单人</span><SuggestionInput ledgerId={ledgerId} field="prepared_by" value={form.prepared_by} onValueChange={(value) => setForm({ ...form, prepared_by: value })} /></label>
             </div>
             <div className="table-wrap voucher-lines-wrap">
               <table className="data-table voucher-lines">
@@ -431,7 +432,7 @@ export default function Vouchers({ ledgerId, period }: Props) {
                     return (
                       <tr key={index}>
                         <td>{index + 1}</td>
-                        <td><input value={line.summary} placeholder="请输入摘要" onChange={(e) => updateLine(index, { summary: e.target.value })} /></td>
+                        <td><SuggestionInput ledgerId={ledgerId} field="voucher_summary" value={line.summary} placeholder="请输入摘要" onValueChange={(summary) => updateLine(index, { summary })} /></td>
                         <td>
                           <select value={line.account_code} onChange={(e) => updateLine(index, { account_code: e.target.value, aux_item_id: '' })}>
                             <option value="">请选择末级科目</option>

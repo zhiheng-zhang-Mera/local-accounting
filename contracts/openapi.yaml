@@ -372,6 +372,36 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/AuxItemUpdate'
+  /api/v1/ledgers/{ledger_id}/field-suggestions/{field}:
+    parameters:
+    - $ref: '#/components/parameters/LedgerId'
+    - name: field
+      in: path
+      required: true
+      schema:
+        type: string
+        enum: [customer_code, customer_name, contact_name, phone, product_name, trade_note, cash_flow_note, prepared_by, voucher_summary]
+    get:
+      tags: [Master data]
+      summary: 联想当前账套中指定字段的已有值
+      parameters:
+      - name: q
+        in: query
+        description: 用于部分匹配的文本。空白时返回空数组。
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 最多 8 条去重建议，完全相同的值不重复提示。
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 8
+                items:
+                  type: string
+        '404':
+          description: 账套不存在或字段不支持联想。
   /api/v1/ledgers/{ledger_id}/customer-companies:
     get:
       tags: &id004

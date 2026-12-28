@@ -245,6 +245,9 @@ input, select { min-width: 0; }
 .voucher-lines td { padding: 5px 6px; }
 .voucher-lines th { padding: 7px 6px; }
 .voucher-lines .money-input { text-align: right; font-variant-numeric: tabular-nums; }
+.field-suggestions { position: fixed; z-index: 100; overflow-y: auto; padding: 3px; border: 1px solid var(--line-strong); border-radius: 4px; background: #fff; box-shadow: 0 4px 12px #06193126; }
+.field-suggestions [role="option"] { padding: 6px 8px; overflow-wrap: anywhere; cursor: pointer; }
+.field-suggestions [role="option"]:hover, .field-suggestions [aria-selected="true"] { background: #e8f0fa; }
 .voucher-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 11px; }
 .voucher-totals { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 20px; color: var(--muted); font-size: 12px; }
 .voucher-totals b { color: var(--text); font-variant-numeric: tabular-nums; }

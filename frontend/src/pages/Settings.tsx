@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
+import SuggestionInput from '../components/SuggestionInput'
 import { api, errorMessage, type AnyRecord } from '../api'
 import { centsToYuanInput, formatCents, yuanInputToCents } from '../lib/money'
 
@@ -234,8 +235,8 @@ export default function Settings({ ledgerId, period, onLedgerChanged }: Props) {
                 <select value={auxForm.aux_type} onChange={(e) => setAuxForm({ ...auxForm, aux_type: e.target.value })}>
                   <option value="customer">客户</option><option value="supplier">供应商</option><option value="department">部门</option><option value="project">项目</option>
                 </select>
-                <input placeholder="编码" value={auxForm.code} onChange={(e) => setAuxForm({ ...auxForm, code: e.target.value })} />
-                <input placeholder="名称" value={auxForm.name} onChange={(e) => setAuxForm({ ...auxForm, name: e.target.value })} />
+                <SuggestionInput key={`${auxForm.aux_type}-code`} placeholder="编码" options={auxItems.filter((item) => item.aux_type === auxForm.aux_type).map((item) => item.code)} value={auxForm.code} onValueChange={(value) => setAuxForm({ ...auxForm, code: value })} />
+                <SuggestionInput key={`${auxForm.aux_type}-name`} placeholder="名称" options={auxItems.filter((item) => item.aux_type === auxForm.aux_type).map((item) => item.name)} value={auxForm.name} onValueChange={(value) => setAuxForm({ ...auxForm, name: value })} />
                 <button className="btn btn-primary" onClick={createAux}>＋ 新增档案</button>
               </div>
             </div>

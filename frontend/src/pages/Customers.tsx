@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, errorMessage, type AnyRecord } from '../api'
+import SuggestionInput from '../components/SuggestionInput'
 import { formatCents, yuanInputToCents } from '../lib/money'
 
 type Props = { ledgerId: string; period: string }
@@ -351,10 +352,10 @@ export default function Customers({ ledgerId, period }: Props) {
         <div className="modal-backdrop"><div className="modal small-modal">
           <div className="modal-header"><h2>新增客户公司</h2><button className="icon-btn" onClick={() => setShowCustomerForm(false)}>×</button></div>
           <div className="form-grid">
-            <label><span>客户编码 *</span><input value={customerForm.code} onChange={(e) => setCustomerForm({ ...customerForm, code: e.target.value })} placeholder="如 KH001" /></label>
-            <label><span>客户公司名称 *</span><input value={customerForm.name} onChange={(e) => setCustomerForm({ ...customerForm, name: e.target.value })} /></label>
-            <label><span>联系人</span><input value={customerForm.contact_name} onChange={(e) => setCustomerForm({ ...customerForm, contact_name: e.target.value })} /></label>
-            <label><span>联系电话</span><input value={customerForm.phone} onChange={(e) => setCustomerForm({ ...customerForm, phone: e.target.value })} /></label>
+            <label><span>客户编码 *</span><SuggestionInput ledgerId={ledgerId} field="customer_code" value={customerForm.code} onValueChange={(value) => setCustomerForm({ ...customerForm, code: value })} placeholder="如 KH001" /></label>
+            <label><span>客户公司名称 *</span><SuggestionInput ledgerId={ledgerId} field="customer_name" value={customerForm.name} onValueChange={(value) => setCustomerForm({ ...customerForm, name: value })} /></label>
+            <label><span>联系人</span><SuggestionInput ledgerId={ledgerId} field="contact_name" value={customerForm.contact_name} onValueChange={(value) => setCustomerForm({ ...customerForm, contact_name: value })} /></label>
+            <label><span>联系电话</span><SuggestionInput ledgerId={ledgerId} field="phone" value={customerForm.phone} onValueChange={(value) => setCustomerForm({ ...customerForm, phone: value })} /></label>
           </div>
           <div className="modal-actions"><button className="btn" onClick={() => setShowCustomerForm(false)}>取消</button><button className="btn btn-primary" onClick={submitCustomer}>保存客户</button></div>
         </div></div>
@@ -366,12 +367,12 @@ export default function Customers({ ledgerId, period }: Props) {
           <div className="form-grid three-col">
             <label><span>交易日期</span><input type="date" value={tradeForm.trade_date} onChange={(e) => setTradeForm({ ...tradeForm, trade_date: e.target.value })} /></label>
             <label><span>交易类型</span><select value={tradeForm.trade_type} onChange={(e) => setTradeForm({ ...tradeForm, trade_type: e.target.value as 'SELL' | 'BUY' })}><option value="SELL">卖出（销售）</option><option value="BUY">买入（采购）</option></select></label>
-            <label><span>产品名称 *</span><input value={tradeForm.product_name} onChange={(e) => setTradeForm({ ...tradeForm, product_name: e.target.value })} placeholder="如 A 产品" /></label>
+            <label><span>产品名称 *</span><SuggestionInput ledgerId={ledgerId} field="product_name" value={tradeForm.product_name} onValueChange={(value) => setTradeForm({ ...tradeForm, product_name: value })} placeholder="如 A 产品" /></label>
             <label><span>数量 *</span><input type="number" min="1" step="1" value={tradeForm.quantity} onChange={(e) => setTradeForm({ ...tradeForm, quantity: e.target.value })} /></label>
             <label><span>交易单价（元）*</span><input inputMode="decimal" value={tradeForm.unit_price} onChange={(e) => setTradeForm({ ...tradeForm, unit_price: e.target.value })} placeholder="0.00" /></label>
             <label><span>运输费（元）</span><input inputMode="decimal" value={tradeForm.freight} onChange={(e) => setTradeForm({ ...tradeForm, freight: e.target.value })} /></label>
             <label><span>销售成本（元）{tradeForm.trade_type === 'BUY' ? '（买入不填）' : ''}</span><input inputMode="decimal" disabled={tradeForm.trade_type === 'BUY'} value={tradeForm.trade_type === 'BUY' ? '0.00' : tradeForm.cost} onChange={(e) => setTradeForm({ ...tradeForm, cost: e.target.value })} /></label>
-            <label><span>备注</span><input value={tradeForm.note} onChange={(e) => setTradeForm({ ...tradeForm, note: e.target.value })} /></label>
+            <label><span>备注</span><SuggestionInput ledgerId={ledgerId} field="trade_note" value={tradeForm.note} onValueChange={(value) => setTradeForm({ ...tradeForm, note: value })} /></label>
           </div>
           <div className="calc-preview">交易总额（预估）：{formatCents(Number(tradeForm.quantity || 0) * (() => { try { return yuanInputToCents(tradeForm.unit_price) } catch { return 0 } })())}</div>
           <div className="modal-actions"><button className="btn" onClick={() => setShowTradeForm(false)}>取消</button><button className="btn btn-primary" onClick={submitTrade}>保存交易</button></div>
@@ -386,7 +387,7 @@ export default function Customers({ ledgerId, period }: Props) {
             <label><span>方向</span><select value={flowForm.direction} onChange={(e) => setFlowForm({ ...flowForm, direction: e.target.value as 'IN' | 'OUT' })}><option value="IN">资金流入（收款）</option><option value="OUT">资金流出（付款）</option></select></label>
             <label><span>金额（元）*</span><input inputMode="decimal" value={flowForm.amount} onChange={(e) => setFlowForm({ ...flowForm, amount: e.target.value })} placeholder="0.00" /></label>
             <label><span>类型</span><select value={flowForm.flow_type} onChange={(e) => setFlowForm({ ...flowForm, flow_type: e.target.value })}><option value="PAYMENT">货款</option><option value="REFUND">退款</option><option value="ADJUSTMENT">调整</option><option value="OTHER">其他</option></select></label>
-            <label className="full"><span>备注</span><input value={flowForm.note} onChange={(e) => setFlowForm({ ...flowForm, note: e.target.value })} /></label>
+            <label className="full"><span>备注</span><SuggestionInput ledgerId={ledgerId} field="cash_flow_note" value={flowForm.note} onValueChange={(value) => setFlowForm({ ...flowForm, note: value })} /></label>
           </div>
           <div className="modal-actions"><button className="btn" onClick={() => setShowFlowForm(false)}>取消</button><button className="btn btn-primary" onClick={submitFlow}>保存流水</button></div>
         </div></div>
