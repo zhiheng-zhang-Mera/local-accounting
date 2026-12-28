@@ -1,6 +1,6 @@
 {
-  "package_version": "3.0.0",
-  "launcher_version": "3.0.0",
+  "package_version": "3.1.0",
+  "launcher_version": "3.1.0",
   "package_name": "衡账快速安装包",
   "distribution": "pure-go-single-exe",
   "architectures": ["win_amd64"],

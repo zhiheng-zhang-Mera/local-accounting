@@ -11,7 +11,7 @@ var suggestionSources = map[string]string{
 	"customer_name":   "SELECT name AS value FROM aux_items WHERE aux_type = 'customer'",
 	"contact_name":    "SELECT contact_name AS value FROM customer_companies",
 	"phone":           "SELECT phone AS value FROM customer_companies",
-	"product_name":    "SELECT product_name AS value FROM customer_trades",
+	"product_name":    "SELECT product_name AS value FROM customer_trades UNION ALL SELECT product_name FROM inventory_opening",
 	"trade_note":      "SELECT note AS value FROM customer_trades",
 	"cash_flow_note":  "SELECT note AS value FROM customer_cash_flows",
 	"prepared_by":     "SELECT prepared_by AS value FROM vouchers",

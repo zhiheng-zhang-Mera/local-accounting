@@ -210,6 +210,7 @@ h1, h2, h3, p { margin: 0; }
 
 /* customers */
 .customer-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 16px; align-items: start; }
+.inventory-pagination { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 10px; }
 .customer-list-panel { padding: 14px 12px 12px; }
 .customer-list-panel .panel-header { padding: 0 4px; }
 .customer-list { display: grid; gap: 6px; max-height: 680px; overflow-y: auto; padding-right: 2px; }

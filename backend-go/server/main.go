@@ -27,7 +27,7 @@ import (
 
 const apiVersion = "1.1.0"
 const schemaVersion = "3"
-const serverVersion = "3.0.0-purego"
+const serverVersion = "3.1.0-purego"
 
 //go:embed all:embedded
 var embeddedFiles embed.FS
@@ -191,6 +191,7 @@ func (a *appServer) routes() http.Handler {
 	})
 
 	mux.HandleFunc("GET /api/v1/ledgers/{id}/field-suggestions/{field}", a.h(a.suggestFieldValues))
+	a.registerInventoryRoutes(mux)
 
 	// ledgers
 	mux.HandleFunc("GET /api/v1/ledgers", a.h(func(w http.ResponseWriter, r *http.Request) error {

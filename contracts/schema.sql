@@ -289,6 +289,13 @@ CREATE INDEX IF NOT EXISTS idx_customer_trades_customer_date
 CREATE INDEX IF NOT EXISTS idx_customer_trades_period
     ON customer_trades(period, customer_id);
 
+CREATE TABLE IF NOT EXISTS inventory_opening (
+    product_name TEXT NOT NULL CHECK (length(trim(product_name)) > 0),
+    unit TEXT NOT NULL DEFAULT '',
+    quantity INTEGER NOT NULL CHECK (quantity >= 0),
+    PRIMARY KEY (product_name, unit)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS customer_cash_flows (
     id           INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     customer_id  INTEGER NOT NULL REFERENCES customer_companies(aux_item_id) ON UPDATE RESTRICT ON DELETE RESTRICT,

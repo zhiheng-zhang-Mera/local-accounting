@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, errorMessage, type AnyRecord } from '../api'
+import { api, errorMessage, queryString, type AnyRecord } from '../api'
+import InventoryPanel, { type StockRow } from '../components/InventoryPanel'
 import SuggestionInput from '../components/SuggestionInput'
-import { formatCents, yuanInputToCents } from '../lib/money'
+import { centsToYuanInput, formatCents, yuanInputToCents } from '../lib/money'
 
 type Props = { ledgerId: string; period: string }
 
@@ -25,6 +26,7 @@ type TradeForm = {
   trade_date: string
   trade_type: 'SELL' | 'BUY'
   product_name: string
+  unit: string
   quantity: string
   unit_price: string
   freight: string
@@ -34,17 +36,31 @@ type TradeForm = {
 type FlowForm = { flow_date: string; direction: 'IN' | 'OUT'; amount: string; flow_type: string; note: string }
 
 function defaultTrade(period: string): TradeForm {
-  return { trade_date: `${period}-01`, trade_type: 'SELL', product_name: '', quantity: '1', unit_price: '', freight: '0', cost: '0', note: '' }
+  return { trade_date: `${period}-01`, trade_type: 'SELL', product_name: '', unit: '', quantity: '1', unit_price: '', freight: '0', cost: '0', note: '' }
 }
+
+const emptyFilters = { q: '', trade_type: '', date_from: '', date_to: '' }
+const tradePageSize = 30
 
 export default function Customers({ ledgerId, period }: Props) {
   const [customers, setCustomers] = useState<AnyRecord[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [summary, setSummary] = useState<AnyRecord | null>(null)
   const [trades, setTrades] = useState<AnyRecord[]>([])
+  const [tradeCount, setTradeCount] = useState(0)
+  const [tradePage, setTradePage] = useState(1)
+  const [tradeLoading, setTradeLoading] = useState(false)
+  const [filterForm, setFilterForm] = useState(emptyFilters)
+  const [tradeFilters, setTradeFilters] = useState(emptyFilters)
+  const [stock, setStock] = useState<StockRow[]>([])
+  const [debt, setDebt] = useState<{ receivable_cents: number; payable_cents: number; received_excess_cents: number; paid_excess_cents: number }>()
+  const [revision, setRevision] = useState(0)
   const [flows, setFlows] = useState<AnyRecord[]>([])
   const [tab, setTab] = useState<'trades' | 'flows'>('trades')
   const [showTradeForm, setShowTradeForm] = useState(false)
+  const [editingTrade, setEditingTrade] = useState<number | null>(null)
+  const [savingTrade, setSavingTrade] = useState(false)
+  const [tradeError, setTradeError] = useState('')
   const [showFlowForm, setShowFlowForm] = useState(false)
   const [showCustomerForm, setShowCustomerForm] = useState(false)
   const [customerForm, setCustomerForm] = useState({ code: '', name: '', contact_name: '', phone: '' })
@@ -55,81 +71,82 @@ export default function Customers({ ledgerId, period }: Props) {
   const [message, setMessage] = useState('')
 
   const fiscalYear = period.slice(0, 4)
-
-  const loadCustomers = async (preferId?: number | null) => {
-    const page = await api<AnyRecord>(`/ledgers/${ledgerId}/customer-companies?page_size=500`)
-    const list: AnyRecord[] = page.items ?? []
-    setCustomers(list)
-    const candidate = preferId ?? selectedId
-    if (candidate && list.some((item) => item.id === candidate)) {
-      setSelectedId(candidate)
-    } else if (list.length > 0) {
-      setSelectedId(list[0].id)
-    } else {
-      setSelectedId(null)
-      setSummary(null)
-      setTrades([])
-      setFlows([])
-    }
-  }
-
-  const loadDetail = async (customerId: number) => {
-    const [summaryData, tradePage, flowPage] = await Promise.all([
-      api<AnyRecord>(`/ledgers/${ledgerId}/customer-companies/${customerId}/summary?fiscal_year=${fiscalYear}&period=${period}`),
-      api<AnyRecord>(`/ledgers/${ledgerId}/customer-companies/${customerId}/trades?fiscal_year=${fiscalYear}&page_size=500`),
-      api<AnyRecord>(`/ledgers/${ledgerId}/customer-companies/${customerId}/cash-flows?fiscal_year=${fiscalYear}&page_size=500`),
-    ])
-    setSummary(summaryData)
-    setTrades(tradePage.items ?? [])
-    setFlows(flowPage.items ?? [])
-    setTradeForm(defaultTrade(period))
-    setFlowForm({ flow_date: `${period}-01`, direction: 'IN', amount: '', flow_type: 'PAYMENT', note: '' })
-  }
+  const base = `/ledgers/${ledgerId}`
+  const customerPath = `${base}/customer-companies/${selectedId}`
+  const refresh = () => setRevision((current) => current + 1)
 
   useEffect(() => {
-    let active = true
+    const request = new AbortController()
+    const init = { signal: request.signal }
     setLoading(true)
-    setError('')
-    api<AnyRecord>(`/ledgers/${ledgerId}/customer-companies?page_size=500`)
-      .then((page) => {
-        if (!active) return
-        const list: AnyRecord[] = page.items ?? []
+    async function loadCustomers() {
+      const list: AnyRecord[] = []
+      for (let page = 1; ; page += 1) {
+        const result = await api<AnyRecord>(`${base}/customer-companies?page_size=500&page=${page}`, init)
+        const batch: AnyRecord[] = result.items ?? []
+        list.push(...batch)
+        if (batch.length < 500 || list.length >= result.total) break
+      }
+      if (!request.signal.aborted) {
         setCustomers(list)
-        if (list.length > 0) {
-          setSelectedId((current) => (current && list.some((item) => item.id === current) ? current : list[0].id))
-        } else {
-          setSelectedId(null)
-        }
-      })
-      .catch((err) => {
-        if (active) setError(errorMessage(err))
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
+        setSelectedId((current) => list.some((item) => item.id === current) ? current : list[0]?.id ?? null)
+      }
     }
-  }, [ledgerId])
+    function report(err: unknown) {
+      if (!request.signal.aborted) setError(errorMessage(err))
+    }
+    loadCustomers().catch(report).finally(() => {
+      if (!request.signal.aborted) setLoading(false)
+    })
+    api<{ items: StockRow[] }>(`${base}/inventory`, init)
+      .then((data) => { if (!request.signal.aborted) setStock(data.items) }).catch(report)
+    api<NonNullable<typeof debt>>(`${base}/customer-debt-overview`, init)
+      .then((data) => { if (!request.signal.aborted) setDebt(data) }).catch(report)
+    return () => request.abort()
+  }, [base, revision])
 
   useEffect(() => {
     if (!selectedId) return
-    let active = true
-    setError('')
-    loadDetail(selectedId).catch((err) => {
-      if (active) setError(errorMessage(err))
-    })
-    return () => {
-      active = false
-    }
-    // loadDetail closes over period/fiscalYear/ledgerId, all listed here
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, ledgerId, period, fiscalYear])
+    const request = new AbortController()
+    const init = { signal: request.signal }
+    setFlows([])
+    Promise.all([
+      api<AnyRecord>(`${customerPath}/summary?fiscal_year=${fiscalYear}&period=${period}`, init),
+      api<AnyRecord>(`${customerPath}/cash-flows?fiscal_year=${fiscalYear}&page_size=500`, init),
+    ]).then(([summaryData, flowPage]) => {
+      if (request.signal.aborted) return
+      setSummary(summaryData)
+      setFlows(flowPage.items ?? [])
+    }).catch((err) => { if (!request.signal.aborted) setError(errorMessage(err)) })
+    return () => request.abort()
+  }, [customerPath, selectedId, period, fiscalYear, revision])
 
-  const selected = customers.find((item) => item.id === selectedId) ?? summary?.company
-  const totals = summary?.lifetime_totals
-  const annual = summary?.annual_totals
-  const monthly = summary?.monthly_totals
+  useEffect(() => {
+    if (!selectedId) return
+    const request = new AbortController()
+    const params = queryString({ ...tradeFilters, page: tradePage, page_size: tradePageSize })
+    setTradeLoading(true)
+    setTrades([])
+    api<AnyRecord>(`${customerPath}/trades${params}`, { signal: request.signal })
+      .then((result) => {
+        if (request.signal.aborted) return
+        setTradeCount(result.total)
+        const lastPage = Math.max(1, Math.ceil(result.total / tradePageSize))
+        if (tradePage > lastPage) setTradePage(lastPage)
+        else setTrades(result.items ?? [])
+      })
+      .catch((err) => { if (!request.signal.aborted) setError(errorMessage(err)) })
+      .finally(() => { if (!request.signal.aborted) setTradeLoading(false) })
+    return () => request.abort()
+  }, [customerPath, selectedId, tradeFilters, tradePage, revision])
+
+  const selected = customers.find((item) => item.id === selectedId)
+  const currentSummary = summary?.company?.id === selectedId && summary?.as_of_period === period ? summary : null
+  const totals = currentSummary?.lifetime_totals
+  const annual = currentSummary?.annual_totals
+  const monthly = currentSummary?.monthly_totals
+  const totalTradePages = Math.max(1, Math.ceil(tradeCount / tradePageSize))
+  const productUnits = stock.filter((row) => row.product_name === tradeForm.product_name.trim()).map((row) => row.unit)
 
   const sortedCustomers = useMemo(
     () => [...customers].sort((a, b) => b.lifetime_totals.continuous_total_cents - a.lifetime_totals.continuous_total_cents),
@@ -147,26 +164,50 @@ export default function Customers({ ledgerId, period }: Props) {
       })
       setShowCustomerForm(false)
       setCustomerForm({ code: '', name: '', contact_name: '', phone: '' })
-      await loadCustomers(created.id)
+      setTradePage(1)
+      setSelectedId(created.id)
+      refresh()
       setMessage(`客户公司“${created.name}”已建立，持续总额从 0 开始累计。`)
     } catch (err) {
       setError(errorMessage(err))
     }
   }
 
+  const openTrade = (trade?: AnyRecord) => {
+    setEditingTrade(trade?.id ?? null)
+    setTradeError('')
+    setTradeForm(trade ? {
+      trade_date: trade.trade_date,
+      trade_type: trade.trade_type,
+      product_name: trade.product_name,
+      unit: trade.unit,
+      quantity: String(trade.quantity),
+      unit_price: centsToYuanInput(trade.unit_price_cents),
+      freight: centsToYuanInput(trade.freight_cents),
+      cost: centsToYuanInput(trade.cost_cents),
+      note: trade.note,
+    } : defaultTrade(period))
+    setShowTradeForm(true)
+  }
+
   const submitTrade = async () => {
-    if (!selectedId) return
-    setError('')
+    if (!selectedId || savingTrade) return
+    setTradeError('')
     setMessage('')
+    setSavingTrade(true)
     try {
       if (!tradeForm.product_name.trim()) throw new Error('请输入产品名称')
-      await api(`/ledgers/${ledgerId}/customer-companies/${selectedId}/trades`, {
-        method: 'POST',
+      const quantity = Number(tradeForm.quantity)
+      if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error('交易数量必须为正整数')
+      const path = `${customerPath}/trades${editingTrade === null ? '' : `/${editingTrade}`}`
+      await api(path, {
+        method: editingTrade === null ? 'POST' : 'PATCH',
         body: JSON.stringify({
           trade_date: tradeForm.trade_date,
           trade_type: tradeForm.trade_type,
           product_name: tradeForm.product_name,
-          quantity: Number(tradeForm.quantity),
+          unit: tradeForm.unit,
+          quantity,
           unit_price_cents: yuanInputToCents(tradeForm.unit_price),
           freight_cents: yuanInputToCents(tradeForm.freight),
           cost_cents: tradeForm.trade_type === 'BUY' ? 0 : yuanInputToCents(tradeForm.cost),
@@ -174,11 +215,12 @@ export default function Customers({ ledgerId, period }: Props) {
         }),
       })
       setShowTradeForm(false)
-      await loadCustomers(selectedId)
-      await loadDetail(selectedId)
-      setMessage('交易已记录，持续总额、年度/月度汇总已同步更新。')
+      refresh()
+      setMessage(editingTrade === null ? '交易已记录，库存和欠款余额已更新。' : '交易已更新，库存和欠款余额已重新计算。')
     } catch (err) {
-      setError(errorMessage(err))
+      setTradeError(errorMessage(err))
+    } finally {
+      setSavingTrade(false)
     }
   }
 
@@ -198,8 +240,7 @@ export default function Customers({ ledgerId, period }: Props) {
         }),
       })
       setShowFlowForm(false)
-      await loadCustomers(selectedId)
-      await loadDetail(selectedId)
+      refresh()
       setMessage('资金流水已登记，应收/应付余额与持续总额已同步更新。')
     } catch (err) {
       setError(errorMessage(err))
@@ -207,11 +248,10 @@ export default function Customers({ ledgerId, period }: Props) {
   }
 
   const deleteTrade = async (tradeId: number) => {
-    if (!selectedId || !window.confirm('确定删除这笔交易并回冲客户持续总额吗？')) return
+    if (!selectedId || !window.confirm('确定删除这笔交易并回冲库存和欠款余额吗？')) return
     try {
       await api(`/ledgers/${ledgerId}/customer-companies/${selectedId}/trades/${tradeId}`, { method: 'DELETE' })
-      await loadCustomers(selectedId)
-      await loadDetail(selectedId)
+      refresh()
     } catch (err) {
       setError(errorMessage(err))
     }
@@ -221,8 +261,7 @@ export default function Customers({ ledgerId, period }: Props) {
     if (!selectedId || !window.confirm('确定删除这条资金流水吗？')) return
     try {
       await api(`/ledgers/${ledgerId}/customer-companies/${selectedId}/cash-flows/${flowId}`, { method: 'DELETE' })
-      await loadCustomers(selectedId)
-      await loadDetail(selectedId)
+      refresh()
     } catch (err) {
       setError(errorMessage(err))
     }
@@ -232,6 +271,16 @@ export default function Customers({ ledgerId, period }: Props) {
     <div className="page-stack">
       {error && <div className="alert alert-error">{error}</div>}
       {message && <div className="alert alert-success">{message}</div>}
+      <section className="panel">
+        <div className="panel-header compact"><div><h3>全账套应收应付</h3><p>累计余额按客户分别汇总，超收和超付单列。</p></div></div>
+        <div className="stat-grid compact-stats">
+          <div className="stat-card"><span>应收合计</span><strong>{debt ? formatCents(debt.receivable_cents) : '—'}</strong></div>
+          <div className="stat-card"><span>应付合计</span><strong>{debt ? formatCents(debt.payable_cents) : '—'}</strong></div>
+          <div className="stat-card"><span>超收合计</span><strong>{debt ? formatCents(debt.received_excess_cents) : '—'}</strong></div>
+          <div className="stat-card"><span>超付合计</span><strong>{debt ? formatCents(debt.paid_excess_cents) : '—'}</strong></div>
+        </div>
+      </section>
+      <InventoryPanel ledgerId={ledgerId} rows={stock} onSaved={refresh} />
       <div className="customer-layout">
         <aside className="panel customer-list-panel">
           <div className="panel-header compact">
@@ -241,7 +290,13 @@ export default function Customers({ ledgerId, period }: Props) {
           {loading ? <div className="empty-state">加载中……</div> : (
             <div className="customer-list">
               {sortedCustomers.map((item) => (
-                <button key={item.id} className={`customer-list-item ${item.id === selectedId ? 'active' : ''}`} onClick={() => setSelectedId(item.id)}>
+                <button key={item.id} className={`customer-list-item ${item.id === selectedId ? 'active' : ''}`} onClick={() => {
+                  if (item.id === selectedId) return
+                  setTrades([])
+                  setTradeCount(0)
+                  setTradePage(1)
+                  setSelectedId(item.id)
+                }}>
                   <div className="customer-list-top">
                     <strong>{item.name}</strong>
                     <span className={`tag ${DEBT_CLASS[item.lifetime_totals.debt_status]}`}>{DEBT_LABEL[item.lifetime_totals.debt_status]}</span>
@@ -250,6 +305,7 @@ export default function Customers({ ledgerId, period }: Props) {
                     <span>{item.code}</span>
                     <span>持续总额 {formatCents(item.lifetime_totals.continuous_total_cents)}</span>
                   </div>
+                  <div className="customer-list-meta"><span>应收 {formatCents(item.lifetime_totals.receivable_cents)}</span><span>应付 {formatCents(item.lifetime_totals.payable_cents)}</span></div>
                 </button>
               ))}
               {customers.length === 0 && <div className="empty-state">还没有客户公司，点击“新增”建立第一份经营台账。</div>}
@@ -271,8 +327,11 @@ export default function Customers({ ledgerId, period }: Props) {
                   </div>
                   <div className="header-actions">
                     <a className="btn" href={`/api/v1/ledgers/${ledgerId}/exports/csv/customers?period=${period}`}>导出客户 CSV</a>
-                    <button className="btn" onClick={() => setShowTradeForm(true)}>＋ 买入/卖出</button>
-                    <button className="btn" onClick={() => setShowFlowForm(true)}>＋ 资金流水</button>
+                    <button className="btn" onClick={() => openTrade()}>＋ 买入/卖出</button>
+                    <button className="btn" onClick={() => {
+                      setFlowForm({ flow_date: `${period}-01`, direction: 'IN', amount: '', flow_type: 'PAYMENT', note: '' })
+                      setShowFlowForm(true)
+                    }}>＋ 资金流水</button>
                   </div>
                 </div>
                 <div className="stat-grid compact-stats">
@@ -292,10 +351,29 @@ export default function Customers({ ledgerId, period }: Props) {
               </section>
               <section className="panel">
                 <div className="tabs">
-                  <button className={tab === 'trades' ? 'active' : ''} onClick={() => setTab('trades')}>交易明细（{trades.length}）</button>
+                  <button className={tab === 'trades' ? 'active' : ''} onClick={() => setTab('trades')}>交易明细</button>
                   <button className={tab === 'flows' ? 'active' : ''} onClick={() => setTab('flows')}>资金流动日志（{flows.length}）</button>
                 </div>
                 {tab === 'trades' && (
+                  <>
+                  <form className="toolbar-row" onSubmit={(event) => {
+                    event.preventDefault()
+                    setError('')
+                    setTradePage(1)
+                    setTradeFilters({ ...filterForm })
+                  }}>
+                    <label className="inline-field"><span>关键词</span><input value={filterForm.q} onChange={(event) => setFilterForm({ ...filterForm, q: event.target.value })} placeholder="产品名称、编码或备注" /></label>
+                    <label className="inline-field"><span>交易类型</span><select value={filterForm.trade_type} onChange={(event) => setFilterForm({ ...filterForm, trade_type: event.target.value })}><option value="">全部</option><option value="BUY">买入</option><option value="SELL">卖出</option></select></label>
+                    <label className="inline-field"><span>起始日期</span><input type="date" value={filterForm.date_from} onChange={(event) => setFilterForm({ ...filterForm, date_from: event.target.value })} /></label>
+                    <label className="inline-field"><span>截止日期</span><input type="date" min={filterForm.date_from || undefined} value={filterForm.date_to} onChange={(event) => setFilterForm({ ...filterForm, date_to: event.target.value })} /></label>
+                    <button className="btn btn-primary" type="submit">查询</button>
+                    <button className="btn" type="button" onClick={() => {
+                      setError('')
+                      setFilterForm(emptyFilters)
+                      setTradeFilters(emptyFilters)
+                      setTradePage(1)
+                    }}>重置</button>
+                  </form>
                   <div className="table-wrap">
                     <table className="data-table">
                       <thead>
@@ -306,7 +384,7 @@ export default function Customers({ ledgerId, period }: Props) {
                           <tr key={trade.id}>
                             <td>{trade.trade_date}</td>
                             <td><span className={`tag ${trade.trade_type === 'SELL' ? 'tag-blue' : 'tag-grey'}`}>{trade.trade_type === 'SELL' ? '卖出' : '买入'}</span></td>
-                            <td>{trade.product_name}</td>
+                            <td>{trade.product_name}{trade.unit && `（${trade.unit}）`}</td>
                             <td className="num">{trade.quantity}</td>
                             <td className="num">{formatCents(trade.unit_price_cents)}</td>
                             <td className="num">{formatCents(trade.total_amount_cents)}</td>
@@ -314,13 +392,19 @@ export default function Customers({ ledgerId, period }: Props) {
                             <td className="num">{formatCents(trade.cost_cents)}</td>
                             <td className={`num ${trade.profit_cents < 0 ? 'danger' : ''}`}>{trade.trade_type === 'BUY' ? '—' : formatCents(trade.profit_cents)}</td>
                             <td>{trade.note || '—'}</td>
-                            <td><button className="text-btn danger-text" onClick={() => deleteTrade(trade.id)}>删除</button></td>
+                            <td><div className="header-actions"><button className="text-btn" onClick={() => openTrade(trade)}>编辑</button><button className="text-btn danger-text" onClick={() => deleteTrade(trade.id)}>删除</button></div></td>
                           </tr>
                         ))}
-                        {trades.length === 0 && <tr><td colSpan={11} className="empty-cell">本年度暂无买入/卖出交易</td></tr>}
+                        {trades.length === 0 && <tr><td colSpan={11} className="empty-cell">{tradeLoading ? '加载中……' : '没有匹配的买入/卖出交易'}</td></tr>}
                       </tbody>
                     </table>
                   </div>
+                  <div className="inventory-pagination">
+                    <span>共 {tradeCount} 条 · 第 {tradePage} / {totalTradePages} 页</span>
+                    <button className="btn small" disabled={tradeLoading || tradePage <= 1} onClick={() => setTradePage(tradePage - 1)}>上一页</button>
+                    <button className="btn small" disabled={tradeLoading || tradePage >= totalTradePages} onClick={() => setTradePage(tradePage + 1)}>下一页</button>
+                  </div>
+                  </>
                 )}
                 {tab === 'flows' && (
                   <div className="table-wrap">
@@ -363,11 +447,16 @@ export default function Customers({ ledgerId, period }: Props) {
 
       {showTradeForm && selectedId && (
         <div className="modal-backdrop"><div className="modal">
-          <div className="modal-header"><div><h2>记录买入 / 卖出交易</h2><p>利润额由服务端按“总额 − 销售成本 − 运输费”自动计算。</p></div><button className="icon-btn" onClick={() => setShowTradeForm(false)}>×</button></div>
+          <div className="modal-header"><div><h2>{editingTrade === null ? '记录买入 / 卖出交易' : '编辑交易'}</h2><p>买入增加库存，卖出减少库存。使用一致的产品名称和单位。</p></div><button className="icon-btn" disabled={savingTrade} onClick={() => setShowTradeForm(false)}>×</button></div>
+          {tradeError && <div className="alert alert-error" role="alert">{tradeError}</div>}
           <div className="form-grid three-col">
             <label><span>交易日期</span><input type="date" value={tradeForm.trade_date} onChange={(e) => setTradeForm({ ...tradeForm, trade_date: e.target.value })} /></label>
             <label><span>交易类型</span><select value={tradeForm.trade_type} onChange={(e) => setTradeForm({ ...tradeForm, trade_type: e.target.value as 'SELL' | 'BUY' })}><option value="SELL">卖出（销售）</option><option value="BUY">买入（采购）</option></select></label>
-            <label><span>产品名称 *</span><SuggestionInput ledgerId={ledgerId} field="product_name" value={tradeForm.product_name} onValueChange={(value) => setTradeForm({ ...tradeForm, product_name: value })} placeholder="如 A 产品" /></label>
+            <label><span>产品名称 *</span><SuggestionInput ledgerId={ledgerId} field="product_name" value={tradeForm.product_name} onValueChange={(value) => {
+              const matches = stock.filter((row) => row.product_name === value.trim())
+              setTradeForm({ ...tradeForm, product_name: value, unit: matches.length === 1 ? matches[0].unit : tradeForm.unit })
+            }} placeholder="如 A 产品" /></label>
+            <label><span>单位</span><SuggestionInput options={productUnits} value={tradeForm.unit} onValueChange={(unit) => setTradeForm({ ...tradeForm, unit })} placeholder="如 件" /></label>
             <label><span>数量 *</span><input type="number" min="1" step="1" value={tradeForm.quantity} onChange={(e) => setTradeForm({ ...tradeForm, quantity: e.target.value })} /></label>
             <label><span>交易单价（元）*</span><input inputMode="decimal" value={tradeForm.unit_price} onChange={(e) => setTradeForm({ ...tradeForm, unit_price: e.target.value })} placeholder="0.00" /></label>
             <label><span>运输费（元）</span><input inputMode="decimal" value={tradeForm.freight} onChange={(e) => setTradeForm({ ...tradeForm, freight: e.target.value })} /></label>
@@ -375,7 +464,7 @@ export default function Customers({ ledgerId, period }: Props) {
             <label><span>备注</span><SuggestionInput ledgerId={ledgerId} field="trade_note" value={tradeForm.note} onValueChange={(value) => setTradeForm({ ...tradeForm, note: value })} /></label>
           </div>
           <div className="calc-preview">交易总额（预估）：{formatCents(Number(tradeForm.quantity || 0) * (() => { try { return yuanInputToCents(tradeForm.unit_price) } catch { return 0 } })())}</div>
-          <div className="modal-actions"><button className="btn" onClick={() => setShowTradeForm(false)}>取消</button><button className="btn btn-primary" onClick={submitTrade}>保存交易</button></div>
+          <div className="modal-actions"><button className="btn" disabled={savingTrade} onClick={() => setShowTradeForm(false)}>取消</button><button className="btn btn-primary" disabled={savingTrade} onClick={submitTrade}>保存交易</button></div>
         </div></div>
       )}
 

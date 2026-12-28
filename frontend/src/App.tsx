@@ -285,7 +285,7 @@ export default function App() {
           {page === 'books' && <Books ledgerId={ledgerId} period={period} onNavigate={(next) => setPage(next as PageKey)} />}
           {page === 'reports' && <Reports ledgerId={ledgerId} period={period} onNavigate={(next) => setPage(next as PageKey)} />}
           {page === 'closing' && <Closing ledgerId={ledgerId} period={period} onNavigate={(next) => setPage(next as PageKey)} />}
-          {page === 'customers' && <Customers ledgerId={ledgerId} period={period} />}
+          {page === 'customers' && <Customers key={ledgerId} ledgerId={ledgerId} period={period} />}
           {page === 'bank' && <Bank ledgerId={ledgerId} period={period} onNavigate={(next) => setPage(next as PageKey)} />}
           {page === 'settings' && <Settings ledgerId={ledgerId} period={period} onLedgerChanged={() => { loadLedgers(ledgerId).catch((err) => setError(errorMessage(err))) }} />}
           {page === 'operations' && (

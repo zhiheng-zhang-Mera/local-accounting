@@ -112,7 +112,16 @@ func (a *appServer) registerCustomerRoutes(mux *http.ServeMux) {
 		if size < 1 || size > 500 {
 			size = 50
 		}
-		result, err := listCustomerTrades(db, id, queryIntPtr(r, "fiscal_year"), queryStrPtr(r, "period"), page, size)
+		query := r.URL.Query()
+		filters := tradeFilters{
+			fiscalYear: queryIntPtr(r, "fiscal_year"),
+			period:     queryStrPtr(r, "period"),
+			keyword:    query.Get("q"),
+			tradeType:  query.Get("trade_type"),
+			from:       query.Get("date_from"),
+			to:         query.Get("date_to"),
+		}
+		result, err := listCustomerTrades(db, id, filters, page, size)
 		if err != nil {
 			return err
 		}

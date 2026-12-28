@@ -239,6 +239,10 @@ func (m *ledgerManager) openDB(id string) (*sql.DB, error) {
 			return nil, err
 		}
 	}
+	if _, err := db.Exec(inventoryOpeningSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("inventory schema init: %w", err)
+	}
 	m.dbs[id] = db
 	return db, nil
 }

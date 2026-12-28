@@ -98,7 +98,7 @@ $manifest = [ordered]@{
     file_count = $files.Count + 1
     uncompressed_bytes = $totalBytes
     built_at = (Get-Date).ToString('o')
-    features = @('多账套复式记账', '凭证审核过账红冲', '三大财务报表与 Excel/CSV 导出', '客户公司经营台账', '出纳流水导入并生成草稿', '科目/凭证 Excel 批量导入导出', '备份恢复与自检', '关闭最后一个页面自动落盘退出', '纯 Go 单文件程序')
+    features = @('多账套复式记账', '凭证审核过账红冲', '三大财务报表与 Excel/CSV 导出', '客户公司经营台账', '商品库存台账、全账套应收应付汇总、交易查询与编辑', '出纳流水导入并生成草稿', '科目/凭证 Excel 批量导入导出', '备份恢复与自检', '关闭最后一个页面自动落盘退出', '纯 Go 单文件程序')
 }
 $manifestPath = Join-Path $stageDir 'package-manifest.json'
 [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))

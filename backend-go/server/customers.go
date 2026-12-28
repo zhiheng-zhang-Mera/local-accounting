@@ -263,28 +263,65 @@ func computedTrade(values map[string]any) (map[string]any, error) {
 	}
 	return map[string]any{
 		"fiscal_year": int(toInt(date[:4])), "period": date[:7], "trade_date": date, "trade_type": typ,
-		"product_code": toStr(values["product_code"]), "product_name": name, "unit": toStr(values["unit"]),
+		"product_code": toStr(values["product_code"]), "product_name": name, "unit": strings.TrimSpace(toStr(values["unit"])),
 		"quantity": qty, "unit_price_cents": price, "total_amount_cents": total, "freight_cents": freight,
 		"cost_cents": cost, "profit_cents": profit, "note": toStr(values["note"]),
 	}, nil
 }
 
-func listCustomerTrades(q dbtx, id int64, fiscalYear *int, period *string, page, pageSize int) (map[string]any, error) {
+type tradeFilters struct {
+	fiscalYear *int
+	period     *string
+	keyword    string
+	tradeType  string
+	from       string
+	to         string
+}
+
+func listCustomerTrades(q dbtx, id int64, filters tradeFilters, page, pageSize int) (map[string]any, error) {
 	if _, err := getCustomerRow(q, id); err != nil {
 		return nil, err
 	}
 	where := "customer_id = ?"
 	args := []any{id}
-	if fiscalYear != nil {
+	if filters.fiscalYear != nil {
 		where += " AND fiscal_year = ?"
-		args = append(args, *fiscalYear)
+		args = append(args, *filters.fiscalYear)
 	}
-	if period != nil {
-		if err := requirePeriod(*period); err != nil {
+	if filters.period != nil {
+		if err := requirePeriod(*filters.period); err != nil {
 			return nil, err
 		}
 		where += " AND period = ?"
-		args = append(args, *period)
+		args = append(args, *filters.period)
+	}
+	if filters.tradeType != "" {
+		if filters.tradeType != "BUY" && filters.tradeType != "SELL" {
+			return nil, apiErr("VALIDATION_ERROR", "交易类型必须为 BUY 或 SELL")
+		}
+		where += " AND trade_type = ?"
+		args = append(args, filters.tradeType)
+	}
+	if filters.from != "" {
+		if err := validDate(filters.from); err != nil {
+			return nil, err
+		}
+		where += " AND trade_date >= ?"
+		args = append(args, filters.from)
+	}
+	if filters.to != "" {
+		if err := validDate(filters.to); err != nil {
+			return nil, err
+		}
+		where += " AND trade_date <= ?"
+		args = append(args, filters.to)
+	}
+	if filters.from != "" && filters.to != "" && filters.from > filters.to {
+		return nil, apiErr("VALIDATION_ERROR", "起始日期不能晚于截止日期")
+	}
+	if keyword := strings.TrimSpace(filters.keyword); keyword != "" {
+		where += " AND (instr(lower(product_name), lower(?)) > 0 OR instr(lower(product_code), lower(?)) > 0 OR instr(lower(note), lower(?)) > 0)"
+		args = append(args, keyword, keyword, keyword)
 	}
 	count, err := queryOne(q, "SELECT COUNT(*) AS c FROM customer_trades WHERE "+where, args...)
 	if err != nil {
@@ -338,44 +375,44 @@ func createCustomerTrade(db *sql.DB, customerID int64, payload map[string]any) (
 }
 
 func updateCustomerTrade(db *sql.DB, customerID, tradeID int64, payload map[string]any) (map[string]any, error) {
-	current, err := getCustomerTrade(db, customerID, tradeID)
-	if err != nil {
-		return nil, err
-	}
-	keys := []string{"trade_date", "trade_type", "product_code", "product_name", "unit", "quantity", "unit_price_cents", "freight_cents", "cost_cents", "note"}
-	merged := map[string]any{}
-	for _, k := range keys {
-		merged[k] = current[k]
-	}
-	for k, v := range payload {
-		if v != nil {
-			merged[k] = v
+	var updated map[string]any
+	err := beginTx(db, func(tx *sql.Tx) error {
+		current, err := getCustomerTrade(tx, customerID, tradeID)
+		if err != nil {
+			return err
 		}
-	}
-	v, err := computedTrade(merged)
-	if err != nil {
-		return nil, err
-	}
-	err = beginTx(db, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE customer_trades SET fiscal_year=?,period=?,trade_date=?,trade_type=?,product_code=?,product_name=?,unit=?,quantity=?,unit_price_cents=?,total_amount_cents=?,freight_cents=?,cost_cents=?,profit_cents=?,note=?,updated_at=? WHERE id=? AND customer_id=?`,
+		for key, value := range payload {
+			if value != nil {
+				current[key] = value
+			}
+		}
+		v, err := computedTrade(current)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE customer_trades SET fiscal_year=?,period=?,trade_date=?,trade_type=?,product_code=?,product_name=?,unit=?,quantity=?,unit_price_cents=?,total_amount_cents=?,freight_cents=?,cost_cents=?,profit_cents=?,note=?,updated_at=? WHERE id=? AND customer_id=?`,
 			v["fiscal_year"], v["period"], v["trade_date"], v["trade_type"], v["product_code"], v["product_name"], v["unit"], v["quantity"], v["unit_price_cents"], v["total_amount_cents"], v["freight_cents"], v["cost_cents"], v["profit_cents"], v["note"], nowUTC(), tradeID, customerID)
 		if err != nil {
 			return err
 		}
-		return insertAudit(tx, "CUSTOMER_TRADE_UPDATE", "customer_trade", tradeID, v["period"], "system", nil)
+		if err := insertAudit(tx, "CUSTOMER_TRADE_UPDATE", "customer_trade", tradeID, v["period"], "system", nil); err != nil {
+			return err
+		}
+		updated, err = getCustomerTrade(tx, customerID, tradeID)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return getCustomerTrade(db, customerID, tradeID)
+	return updated, nil
 }
 
 func deleteCustomerTrade(db *sql.DB, customerID, tradeID int64) error {
-	current, err := getCustomerTrade(db, customerID, tradeID)
-	if err != nil {
-		return err
-	}
 	return beginTx(db, func(tx *sql.Tx) error {
+		current, err := getCustomerTrade(tx, customerID, tradeID)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec("DELETE FROM customer_trades WHERE id=? AND customer_id=?", tradeID, customerID); err != nil {
 			return err
 		}

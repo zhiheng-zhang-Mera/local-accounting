@@ -402,6 +402,80 @@ paths:
                   type: string
         '404':
           description: 账套不存在或字段不支持联想。
+  /api/v1/ledgers/{ledger_id}/inventory:
+    get:
+      tags: [Customer ledger]
+      summary: 查询当前账套商品数量库存
+      description: 按产品名称和单位归集期初及全部已录入的买卖记录。当前库存可能为负数。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      responses:
+        '200':
+          description: 商品库存明细
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [product_name, unit, opening_quantity, bought_quantity, sold_quantity, stock_quantity]
+                      properties:
+                        product_name: {type: string}
+                        unit: {type: string}
+                        opening_quantity: {type: integer, format: int64}
+                        bought_quantity: {type: integer, format: int64}
+                        sold_quantity: {type: integer, format: int64}
+                        stock_quantity: {type: integer, format: int64}
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /api/v1/ledgers/{ledger_id}/inventory/opening:
+    put:
+      tags: [Customer ledger]
+      summary: 设置指定产品和单位的期初库存
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [product_name, quantity]
+              properties:
+                product_name: {type: string}
+                unit: {type: string, default: ''}
+                quantity: {type: integer, format: int64, minimum: 0}
+      responses:
+        '204':
+          description: 期初库存已保存
+        default:
+          $ref: '#/components/responses/ErrorResponse'
+  /api/v1/ledgers/{ledger_id}/customer-debt-overview:
+    get:
+      tags: [Customer ledger]
+      summary: 汇总当前账套所有客户的应收应付
+      description: 各方向的正余额单独汇总为应收和应付，负余额取绝对值汇总为超收和超付。
+      parameters:
+      - $ref: '#/components/parameters/LedgerId'
+      responses:
+        '200':
+          description: 累计应收应付汇总
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [receivable_cents, payable_cents, received_excess_cents, paid_excess_cents]
+                properties:
+                  receivable_cents: {type: integer, format: int64}
+                  payable_cents: {type: integer, format: int64}
+                  received_excess_cents: {type: integer, format: int64}
+                  paid_excess_cents: {type: integer, format: int64}
+        default:
+          $ref: '#/components/responses/ErrorResponse'
   /api/v1/ledgers/{ledger_id}/customer-companies:
     get:
       tags: &id004
@@ -524,12 +598,27 @@ paths:
                 $ref: '#/components/schemas/CustomerTradePage'
         default:
           $ref: '#/components/responses/ErrorResponse'
-      description: 按 trade_date DESC, id DESC 排序；可按年度/期间过滤。
+      description: 按交易日期和记录编号倒序。可按年度、期间、日期范围、关键词与交易类型筛选。
       parameters:
       - $ref: '#/components/parameters/LedgerId'
       - $ref: '#/components/parameters/CustomerId'
       - $ref: '#/components/parameters/OptionalFiscalYearQuery'
       - $ref: '#/components/parameters/OptionalPeriodQuery'
+      - name: q
+        in: query
+        description: 部分匹配产品名称、产品编码或备注
+        schema: {type: string}
+      - name: trade_type
+        in: query
+        schema: {type: string, enum: [BUY, SELL]}
+      - name: date_from
+        in: query
+        description: 起始日期，含当天
+        schema: {type: string, format: date}
+      - name: date_to
+        in: query
+        description: 截止日期，含当天
+        schema: {type: string, format: date}
       - $ref: '#/components/parameters/Page'
       - $ref: '#/components/parameters/PageSize'
     post:
